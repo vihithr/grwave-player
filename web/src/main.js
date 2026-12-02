@@ -1,0 +1,119 @@
+// Bootstrap: core (WASM, mock fallback) + painter + engine + player + controls, then the rAF loop.
+
+import { Painter } from './render/painter.js';
+import { applyThemeCss, getTheme } from './render/themes.js';
+import { loadWasmCore } from './core/wasm-core.js';
+import { createMockCore } from './core/mock-core.js';
+import { Engine, STATE } from './audio/engine.js';
+import { Playlist } from './audio/playlist.js';
+import { Player } from './player.js';
+import { Controls } from './ui/controls.js';
+
+const SAMPLE_RATE = 44100;
+const MAX_DT = 0.1;
+const MAX_CANVAS_PIXELS = 4.2e6;
+const PARAM_REDUCED_MOTION = 5;
+const PARAM_TIME = 6;
+
+async function loadCore() {
+  try {
+    return await loadWasmCore({ sampleRate: SAMPLE_RATE });
+  } catch (err) {
+    console.warn('GRwave: WASM core unavailable, using the offline mock face.', err);
+    return createMockCore({ sampleRate: SAMPLE_RATE });
+  }
+}
+
+async function boot() {
+  const doc = document;
+  const chassis = doc.getElementById('chassis');
+  const canvas = doc.getElementById('face');
+  const note = doc.getElementById('face-note');
+
+  const theme = getTheme();
+  applyThemeCss(theme);
+  const painter = new Painter(canvas, { theme });
+
+  const core = await loadCore();
+  chassis.dataset.core = core.kind;
+  if (core.kind === 'mock') note.textContent = 'Core offline: running on the backup face';
+  else note.hidden = true;
+
+  const engine = new Engine({
+    sampleRate: SAMPLE_RATE,
+    onContext: (ctx) => core.setSampleRate(ctx.sampleRate),
+  });
+  const playlist = new Playlist();
+  const player = new Player({ engine, core, playlist });
+  const controls = new Controls(doc, player);
+
+  // -- viewport ---------------------------------------------------------
+  let lastW = 0;
+  let lastH = 0;
+  let lastDpr = 0;
+  let lastRawDpr = 0;
+  const resize = () => {
+    lastRawDpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (w < 1 || h < 1) return;
+    let dpr = Math.min(window.devicePixelRatio || 1, 3);
+    dpr = Math.max(1, Math.min(dpr, Math.sqrt(MAX_CANVAS_PIXELS / (w * h))));
+    if (w === lastW && h === lastH && dpr === lastDpr) return;
+    lastW = w;
+    lastH = h;
+    lastDpr = dpr;
+    painter.resize(w, h, dpr);
+    core.setViewport(w, h, dpr);
+  };
+  resize();
+  new ResizeObserver(resize).observe(canvas);
+
+  // -- motion preference -------------------------------------------------
+  const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let reduced = motionQuery.matches ? 1 : 0;
+  motionQuery.addEventListener('change', (e) => { reduced = e.matches ? 1 : 0; });
+
+  // -- frame loop --------------------------------------------------------
+  let last = performance.now();
+  let errors = 0;
+  const frame = (now) => {
+    requestAnimationFrame(frame);
+    const dt = Math.min(Math.max((now - last) / 1000, 0), MAX_DT);
+    last = now;
+    if ((window.devicePixelRatio || 1) !== lastRawDpr) resize();
+
+    try {
+      const state = engine.state;
+      if (state === STATE.PLAYING) engine.pull(core.inputL, core.inputR);
+      const pos = engine.position;
+      const dur = engine.duration;
+
+      core.setParam(PARAM_REDUCED_MOTION, reduced);
+      core.setParam(PARAM_TIME, (now / 1000) % 3600);
+      core.setTrackInfo(player.title, pos, dur);
+      core.frame(dt, state);
+      painter.paint(core.drawList, core.drawLength, core.strings, core.stringsLength);
+      controls.tick(pos, dur);
+    } catch (err) {
+      if (errors++ < 3) console.error('GRwave frame error', err);
+    }
+  };
+  requestAnimationFrame((t) => { last = t; frame(t); });
+
+  // Warm the demo track shortly after first paint so the first Play is near-instant.
+  // The OfflineAudioContext render runs off the main thread; a click before it finishes
+  // simply shares the same promise and shows the "Summoning" state.
+  window.setTimeout(() => {
+    playlist.ensureBuffer(playlist.items[0], SAMPLE_RATE).then(() => player.refresh(), () => {});
+  }, 1200);
+
+  // Debug / test handle (read-only use).
+  window.__grwave = { core, engine, player, painter };
+}
+
+boot().catch((err) => {
+  console.error('GRwave failed to start', err);
+  const note = document.getElementById('face-note');
+  if (note) { note.hidden = false; note.textContent = 'The console failed to wake: ' + (err && err.message ? err.message : err); }
+});

@@ -1,0 +1,56 @@
+# ------------------------------------------------------------
+# IMPORTANT: .kiro/ MUST stay tracked (Kiroween 2026 rule).
+# Never add .kiro, .kiro/ or .kiro/** here.
+# ------------------------------------------------------------
+
+# Build output
+build/
+build-*/
+out/
+dist/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+compile_commands.json
+*.o
+*.obj
+*.a
+*.lib
+*.pdb
+*.ilk
+*.exe
+*.dll
+
+# Emscripten artifacts (generated into web/ during build)
+web/wasm/*
+!web/wasm/.gitkeep
+
+# Node
+node_modules/
+.npm/
+.vite/
+*.log
+npm-debug.log*
+
+# Editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local audio for personal testing (never commit copyrighted music)
+local-audio/
+*.mp3
+*.flac
+*.m4a
+*.ogg
+*.wav
+!web/public/demo/*.ogg
+!web/public/demo/*.wav
+
+# Env
+.env
+.env.*

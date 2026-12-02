@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "name": "Core boundary check",
+  "description": "When C++ core or the C ABI header changes, check portability and protocol rules.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": ["core/**/*.h", "core/**/*.hpp", "core/**/*.cpp"]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "A core C++ file changed. Run `node scripts/check-baseline.mjs --only core`. It flags platform headers inside core/ and forbidden names. Fix any violation it reports. Also, if the edited file is core/include/grwave/grwave.h and an opcode or exported signature changed, confirm GRWAVE_DRAWLIST_VERSION was bumped per .kiro/steering/architecture.md. If everything passes, reply with one short line and do nothing else."
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "name": "Guard .kiro/ stays in git",
+  "description": "When any ignore file changes, verify .kiro/ is still tracked (contest red line).",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": [".gitignore", "**/.gitignore", ".git/info/exclude"]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "An ignore file was just edited. Run `node scripts/check-baseline.mjs --only kiro`. If it reports that .kiro/ is ignored, remove or negate the offending pattern so .kiro/ stays fully tracked (Kiroween rule), then re-run the check. If it passes, reply with one short line and do nothing else."
+  }
+}

@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#070a08">
+  <meta name="description" content="GRʷAVE Player: a haunted retro audio console that runs in your browser. Drop in your own music or summon the bundled synthesized demo.">
+  <title>GRʷAVE Player — Haunted Audio Console</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23070a08'/%3E%3Cpath d='M16 4c-5 0-8 4-8 9v13l3-3 2.5 3L16 26l2.5 0 2.5-3 3 3V13c0-5-3-9-8-9z' fill='%2339ff88'/%3E%3Ccircle cx='13' cy='13' r='1.8' fill='%23070a08'/%3E%3Ccircle cx='19' cy='13' r='1.8' fill='%23070a08'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles/console.css">
+  <link rel="modulepreload" href="src/main.js">
+</head>
+<body>
+  <main class="chassis" id="chassis" data-play="stopped" data-core="booting">
+    <i class="screw tl" aria-hidden="true"></i><i class="screw tr" aria-hidden="true"></i>
+    <i class="screw bl" aria-hidden="true"></i><i class="screw br" aria-hidden="true"></i>
+
+    <h1 class="sr-only">GRʷAVE Player, a haunted audio console</h1>
+
+    <section class="face-wrap" id="face-wrap" aria-label="Console display">
+      <div class="face">
+        <canvas id="face" role="img" aria-label="Console display: 43-band spectrum, left and right level meters and an oscilloscope that react to the music"></canvas>
+        <p class="face-note" id="face-note" role="status">Waking the console…</p>
+      </div>
+    </section>
+
+    <noscript><p class="noscript">GRʷAVE needs JavaScript to summon sound.</p></noscript>
+
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+      <defs>
+        <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></symbol>
+        <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4.5h4.2v15H6zM13.8 4.5H18v15h-4.2z"/></symbol>
+        <symbol id="i-stop" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></symbol>
+        <symbol id="i-prev" viewBox="0 0 24 24"><path d="M5 5h2.6v14H5zM19 5v14L8.8 12z"/></symbol>
+        <symbol id="i-next" viewBox="0 0 24 24"><path d="M16.4 5H19v14h-2.6zM5 5l10.2 7L5 19z"/></symbol>
+        <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/></symbol>
+      </defs>
+    </svg>
+
+    <section class="deck" id="deck" aria-label="Control deck">
+      <div class="deck-left">
+        <div class="unit unit-transport">
+          <h2 class="plate">Transport</h2>
+          <div class="keys" role="group" aria-label="Transport controls">
+            <button type="button" class="key key-prev" id="btn-prev" aria-label="Previous track" title="Previous track (P)">
+              <span class="led" aria-hidden="true"></span>
+              <svg class="ico" aria-hidden="true"><use href="#i-prev"/></svg>
+              <span class="cap" aria-hidden="true">Prev</span>
+            </button>
+            <button type="button" class="key key-play" id="btn-play" aria-label="Play" aria-pressed="false" title="Play (Space)">
+              <span class="led" aria-hidden="true"></span>
+              <svg class="ico" aria-hidden="true"><use href="#i-play"/></svg>
+              <span class="cap" aria-hidden="true">Play</span>
+            </button>
+            <button type="button" class="key key-pause" id="btn-pause" aria-label="Pause" aria-pressed="false" title="Pause (Space)">
+              <span class="led" aria-hidden="true"></span>
+              <svg class="ico" aria-hidden="true"><use href="#i-pause"/></svg>
+              <span class="cap" aria-hidden="true">Pause</span>
+            </button>
+            <button type="button" class="key key-stop" id="btn-stop" aria-label="Stop" title="Stop (S)">
+              <span class="led" aria-hidden="true"></span>
+              <svg class="ico" aria-hidden="true"><use href="#i-stop"/></svg>
+              <span class="cap" aria-hidden="true">Stop</span>
+            </button>
+            <button type="button" class="key key-next" id="btn-next" aria-label="Next track" title="Next track (N)">
+              <span class="led" aria-hidden="true"></span>
+              <svg class="ico" aria-hidden="true"><use href="#i-next"/></svg>
+              <span class="cap" aria-hidden="true">Next</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="unit unit-level">
+          <h2 class="plate">Output level</h2>
+          <div class="level-row">
+            <div class="fader-wrap">
+              <input type="range" class="slider fader" id="volume" min="0" max="100" step="1" value="80" aria-label="Volume" title="Volume (Up / Down)">
+            </div>
+            <output class="lcd mini" id="vol-readout" for="volume" aria-hidden="true">080</output>
+            <button type="button" class="key key-mute" id="btn-mute" aria-label="Mute" aria-pressed="false" title="Mute (M)">
+              <span class="led" aria-hidden="true"></span>
+              <svg class="ico" aria-hidden="true"><use href="#i-mute"/></svg>
+              <span class="cap" aria-hidden="true">Mute</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="unit unit-tape">
+          <h2 class="plate">Tape counter</h2>
+          <div class="lcd now" id="now">
+            <span class="now-label" id="now-label">NOW SUMMONING</span>
+            <span class="now-title" id="now-title">silence</span>
+          </div>
+          <div class="tape-row">
+            <output class="lcd counter" id="time" aria-live="off" aria-label="Elapsed and total time">00:00 / --:--</output>
+            <input type="range" class="slider seek" id="seek" min="0" max="1000" step="1" value="0" disabled aria-label="Seek" title="Seek (Left / Right)">
+          </div>
+        </div>
+      </div>
+
+      <div class="unit unit-rack">
+        <h2 class="plate">Séance list <span class="count" id="count" aria-hidden="true"></span></h2>
+        <div class="rack-tools">
+          <button type="button" class="key wide" id="btn-summon" aria-label="Summon a track: choose audio files">
+            <span class="led" aria-hidden="true"></span>
+            <span class="cap">Summon a track</span>
+          </button>
+          <button type="button" class="key wide quiet" id="btn-exorcise" aria-label="Exorcise playlist: remove all imported tracks">
+            <span class="led" aria-hidden="true"></span>
+            <span class="cap">Exorcise</span>
+          </button>
+        </div>
+        <ol class="lcd list" id="playlist" aria-label="Playlist"></ol>
+        <div class="messages" id="messages" role="status" aria-live="polite"></div>
+        <input type="file" id="file-input" multiple accept="audio/*,.mp3,.wav,.flac,.ogg,.oga,.opus,.m4a,.aac,.weba" hidden>
+      </div>
+
+      <p class="hint" id="hint">
+        <kbd>Space</kbd> play/pause · <kbd>←</kbd><kbd>→</kbd> seek 5 s · <kbd>↑</kbd><kbd>↓</kbd> volume ·
+        <kbd>N</kbd>/<kbd>P</kbd> next/prev · <kbd>S</kbd> stop · <kbd>M</kbd> mute
+      </p>
+    </section>
+  </main>
+
+  <div class="drop" id="drop" aria-hidden="true">
+    <div class="drop-frame">
+      <div class="drop-ghost"></div>
+      <p class="drop-title">Release to summon</p>
+      <p class="drop-sub">Drop audio files anywhere</p>
+    </div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
