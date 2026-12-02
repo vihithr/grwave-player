@@ -2,6 +2,7 @@
 #pragma once
 
 #include "analysis/bands.h"
+#include "analysis/features.h"
 #include "analysis/scope.h"
 #include "costumes/contest.h"
 #include "dynamics/activation.h"
@@ -39,6 +40,9 @@ struct Frame {
     const StageOut* stage;      // Contest Director output for this frame
     float contest_period_s;
     TextBuf* text_sink;         // tests: receives every pixel-font string drawn (nullable)
+
+    // Phase 2b. Never null once S-A wires it; scenes may assume it is set.
+    const Features* feat;
 };
 
 }  // namespace grwave

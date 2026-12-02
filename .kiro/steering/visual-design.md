@@ -17,6 +17,39 @@ The concept maps the contest name onto three mechanisms:
 | **Party** (gathering) | 4 cultural archetypes, each a complete symbol language | archetype data |
 | **Contest** (taking turns) | archetypes rotate on the same chassis | Contest Mode timer / user |
 
+## 0. The stage: one canvas, one show
+
+GRʷAVE is not a web page with a visualizer in it. The canvas **is** the instrument and the
+whole performance happens on it. Page chrome is kept to the minimum the browser needs.
+
+- **One stage.** A single canvas fills the viewport at a fixed logical resolution (960×540),
+  scaled to fit, letterboxed on the LAB background. Header strip, footer strip, track readout,
+  state readout and the scene are all drawn by the core on that canvas.
+- **Thin DOM.** Real DOM controls stay for accessibility and input, but as a slim control rail
+  docked under the stage that fades after ~2.5 s without input and returns on any pointer or
+  key activity (never fades while focused). The playlist is a drawer (`L`) the user opens on
+  purpose; it may cover the stage only while open. No stacked panels below the stage.
+- **Restraint gives tone.** Lots of dark negative space, 1 px lines, pixel type at integer
+  sizes, one accent at a time. Density comes from fine telemetry text and tick scales, not
+  from boxes. At most 3 framed regions per scene.
+- **Performance, not decoration.** The show director (core) turns the session into a sequence:
+  a short boot (`CALIBRATING … SIGNAL LOCKED`) on first play, the activation state reshaping
+  the whole composition (DORMANT clinical and small, MANIFEST the scene opens up,
+  POSSESSED takes the full stage while the HUD retracts to the edges but stays readable),
+  scene cuts on phrase boundaries, and `SIGNAL LOST` at track end.
+- **One metaphor per scene.** Each scene turns the data into one physical object or ritual
+  (candles, a procession, a polygraph, a radar, a gate) and labels its own measured variable in
+  small readouts (`FLAME 43`, `PEN 3 OFF-SCALE`, `CONTACT 04`). Fixed header and footer frame
+  every scene the same way, so the body can change completely.
+- **Flat by default.** Flat fills and 1 px strokes, one or two colors per scene. Glow is a
+  state effect: none in DORMANT, a little in MANIFEST, full only in POSSESSED.
+- **Our own compositions.** Scenes are new metaphors. Do not rebuild compositions from earlier
+  projects (rotating helix, wireframe polyhedron, warp terrain grid, moiré rings, relay matrix,
+  shutter bars, radial ring with a central X-Y trace, flat spectrogram waterfall, reel tape deck).
+- **Every scene has its own style.** A scene is a complete composition with its own visual
+  idea, driven by named audio features (see §8). Scenes share the stage frame, HUD grammar,
+  archetype data and activation, never each other's look.
+
 ## 1. Base aesthetic: the chassis
 
 Keygen / demoscene / precision instrument / EMF detector / modern electronic art.
@@ -126,7 +159,8 @@ Layer order, bottom to top:
 4. **HUD** — archetype code, tradition, state, mode, title, time. Never covered or recolored
    below 4.5:1 contrast.
 
-- Transport controls are DOM outside the canvas and are never covered.
+- Transport controls are DOM outside the canvas (the control rail) and are never covered.
+  The playlist drawer is the only DOM allowed over the stage, and only while the user has it open.
 - Flash budget: ≤ 1 full-face flash per surge, never more than 3 flashes per second (WCAG 2.3.1).
 - `POSSESSED` time share stays under ~25 % on any track by construction (burst + cooldown).
 - Archetype transitions are ≤ 0.4 s and leave the HUD readable throughout.
@@ -150,26 +184,47 @@ transition. Archetype color strength ramps in with `reveal`; `DORMANT` uses base
 Base palette "LAB": bg `#050608`, screen `#020304`, grid `#141a22`, ink `#dbe4ee`,
 ink_dim `#5b6675`, data `#8fe8ff`, warn `#ff3b4a`.
 
-## 8. Layouts (roadmap: 15, built from the same modules)
+## 8. Scenes (roadmap: 15 full-stage compositions)
 
-Every layout is a composition of modules (spectrum, meters/dial, scope, emblem, HUD) and gets all
-archetypes and states for free.
+A scene turns **measured audio features** into one full-stage picture with its own style.
+The core computes features once per frame and every scene reads them:
 
-1. **TELEMETRY** — spectrum, L/R dials + bars, dual scope, HUD (Phase 2 default)
-2. **EMF SWEEP** — radar sweep, blips at spectral peaks
-3. **SIGIL MATRIX** — full-face dot-matrix emblem lit by the spectrum
-4. **RING SCAN** — radial spectrum around the emblem
-5. **EVP SCOPE** — full-face scope
-6. **LISSAJOUS** — X/Y L-vs-R trace
-7. **HEX DUMP** — keygen data wall, band values as hex
-8. **WATERFALL** — scrolling spectrogram
-9. **MIRROR** — mirrored spectrum around the centre line
-10. **PULSE** — ECG-style scrolling waveform with onset marks
-11. **HORIZON** — spectrum as a skyline under a level moon
-12. **TUNER** — dial whose needle follows the spectral centroid
-13. **GATE** — screen split by the archetype's structure (torii, arch, seal frame)
-14. **SCROLLER** — demoscene sine scroller over mini meters
-15. **QUIET** — low-distraction view, activation capped at `AWAKE`
+| Feature | Meaning |
+|---------|---------|
+| `band[43]` | dB per log band (data, never distorted) |
+| `rms_l/r`, `peak_l/r`, `crest` | loudness, peaks, peak-to-RMS (punch) |
+| `low / mid / high` | energy in three ranges |
+| `onset` | low-band onset strength (beats, hits) |
+| `flux` | spectral change frame to frame (movement, texture) |
+| `centroid` | spectral brightness (dark ↔ bright) |
+| `corr`, `width`, `pan` | stereo correlation, width, balance |
+
+Rules: each scene states which features drive which visual variable, keeps the HUD grammar
+(header: scene code + archetype + state; footer: track, progress, time), uses the archetype's
+forms and palette, and responds to all four activation states. No two scenes share a composition.
+
+Phase 2b builds the first six (★); the rest stay on the roadmap.
+
+| # | Scene | Visual idea | Driven by |
+|---|-------|-------------|-----------|
+| ★1 | **TELEMETRY** | the lab bench: spectrum, L/R dials, dual scope | band, rms/peak, scope |
+| ★2 | **CANDLE CIRCLE** | 43 candles in a séance circle around the emblem; flame height = band, wax melts down with long-term level, smoke drifts toward the louder channel | band, rms history, pan |
+| ★3 | **PROCESSION** | a horizon line; each onset releases a spirit figure (archetype bar form) that walks across, sized by the hit, faster in busy passages | onset, crest, flux, high |
+| ★4 | **POLYGRAPH** | a ghost "lie detector": four pens (low, mid, high, onset) scratch a scrolling paper strip; sudden spectral changes are stamped `ANOMALY` with a frequency readout | low/mid/high, onset, flux, centroid |
+| ★5 | **EMF SWEEP** | radar sweep; blip angle = band, distance = energy; sweep speed follows loudness; onsets ring out as contact pings | band, rms, onset |
+| ★6 | **GATE** | the archetype's structure (alchemy circle, arch of flags, seal frame, torii) frames the stage; a mirrored spectrum flows through it; depth breathes with the low end | band, low, width |
+| 7 | **SIGIL MATRIX** | full-stage dot-matrix emblem lit by the spectrum | band, reveal |
+| 8 | **HEX DUMP** | keygen data wall, band values as hex | band, flux |
+| 9 | **LISSAJOUS** | full-stage X/Y L-vs-R trace | scope, corr |
+| 10 | **PULSE** | ECG-style scrolling waveform with onset marks | scope, onset |
+| 11 | **HORIZON** | spectrum skyline under a moon whose size is loudness | band, rms |
+| 12 | **TUNER** | dial whose needle follows the centroid | centroid |
+| 13 | **MIRROR** | mirrored spectrum around the centre line | band, pan |
+| 14 | **SCROLLER** | demoscene sine scroller over mini meters | onset, rms |
+| 15 | **QUIET** | low-distraction view, activation capped at `AWAKE` | band |
+
+**Show mode** (optional): scenes rotate on phrase boundaries alongside Contest Mode, so a
+judge who just presses Play sees several scenes and archetypes in one track.
 
 ## Copy tone
 
