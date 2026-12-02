@@ -93,6 +93,7 @@ otherwise happens on time. Contest mode never touches the activation state.
 **Bundled audio** (works with zero setup; the first Play is one click)
 
 - *Moth Hymn for a Dying Valve*: an original 70 s piece synthesized in code at runtime, D minor, 88 BPM.
+- Three **AI-generated** electronic tracks made by the author with MiniMax Music 3 (*Possession Protocol*, *Séance Frequency*, *Lantern Jig*). They are machine-generated, not human performances, and are labelled `AI-generated · MiniMax Music 3` in the track list. They are used under the [MiniMax-Music3 Community License](https://huggingface.co/MiniMaxAI/MiniMax-Music3), not this repo's MIT license.
 - Three public-domain or CC0 recordings (Saint-Saëns, Grieg, Chopin).
 
 Credits and licences for every file are in [ASSETS.md](ASSETS.md).
@@ -219,7 +220,7 @@ adapted parts listed above.
 
 - Code: [MIT](LICENSE).
 - Synthesized demo track, vector and dot-matrix symbols, pixel font: generated or drawn by code in this repo.
-- Three bundled recordings are public domain or CC0. Every non-code asset is listed in [ASSETS.md](ASSETS.md) with its source and licence.
+- Three bundled recordings are public domain or CC0. Three bundled tracks are AI-generated with MiniMax Music 3 and follow the MiniMax-Music3 Community License (AI-generated disclosure included). Every non-code asset is listed in [ASSETS.md](ASSETS.md) with its source and licence.
 - No copyrighted music, samples, fonts, images or logos.
 
 ---
@@ -239,5 +240,5 @@ GRʷAVE Player（Grave + Wave）是一个"穿着万圣节服装的音乐播放�
 `1`–`4` 选择参赛者，`C` Contest，`S` 下一场景，`L` 播放列表。
 
 项目溯源：本项目在 Kiroween 2026 提交期内构建；部分模块改编自作者本人早期的 MIT 开源播放器项目，
-改编清单见上方英文 Provenance 一节。示例音轨由代码合成，其余内置录音为公有领域或 CC0，详见 `ASSETS.md`。
+改编清单见上方英文 Provenance 一节。示例音轨由代码合成；三首电子曲为作者用 MiniMax Music 3 生成的 AI 音乐，已在播放列表中标注"AI-generated"，遵循 MiniMax-Music3 社区许可协议；其余内置录音为公有领域或 CC0，详见 `ASSETS.md`。
 许可：MIT。

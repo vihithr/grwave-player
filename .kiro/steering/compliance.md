@@ -18,6 +18,8 @@ These rules override any other guidance. If a task would break one, stop and fla
   (other languages may appear only next to an English version).
 - **No unlicensed third-party content.** No copyrighted music, samples, fonts, images,
   logos or trademarks. Demo audio is synthesized in code or self-made / CC0 with source noted.
+  AI-generated music is allowed only from a model whose license permits public release, and every
+  such track is labelled `AI-generated · <model>` in the player and in `ASSETS.md`.
 
 ## Reuse of the owner's prior work (decided by the owner, 2026-12-02)
 

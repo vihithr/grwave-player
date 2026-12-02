@@ -28,7 +28,11 @@ function demoLabel(title) {
 
 // Bundled audio files shipped with the site (see ASSETS.md for provenance).
 // They are permanent like the synthesized demo (kind 'demo') but fetched from a URL.
+const MM3 = 'AI-generated · MiniMax Music 3';
 export const BUNDLED_TRACKS = [
+  { file: 'mm3-possession-protocol.opus', title: 'Possession Protocol [AI]', credit: MM3, duration: 162.11 },
+  { file: 'mm3-seance-frequency.opus', title: 'Séance Frequency [AI]', credit: MM3, duration: 73.41 },
+  { file: 'mm3-lantern-jig.opus', title: 'Lantern Jig [AI]', credit: MM3, duration: 51.41 },
   { file: 'pd-danse-macabre-stokowski-1925.opus', title: 'Saint-Saëns — Danse macabre', credit: 'Stokowski 1925, public domain', duration: 180.01 },
   { file: 'pd-hall-mountain-king-musopen.opus', title: 'Grieg — In the Hall of the Mountain King', credit: 'Musopen, public domain', duration: 154.01 },
   { file: 'pd-chopin-funeral-march-xenopoulos.opus', title: 'Chopin — Marche funèbre', credit: 'Xenopoulos, CC0', duration: 180.03 },

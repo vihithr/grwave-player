@@ -129,8 +129,10 @@ const mono = { duration: 4, numberOfChannels: 1 };
   const playlist = new Playlist();
   // synthesized demo first, then the bundled tracks, all permanent
   assert.equal(playlist.items[0].url, undefined);
-  assert.equal(playlist.permanentCount, 4);
-  assert.ok(playlist.items.slice(1).every((it) => it.kind === 'demo' && /\/audio\/pd-.+\.opus$/.test(it.url)));
+  assert.equal(playlist.permanentCount, 7);
+  assert.ok(playlist.items.slice(1).every((it) => it.kind === 'demo' && /\/audio\/(pd|mm3)-.+\.opus$/.test(it.url)));
+  // AI-generated tracks must say so in their visible label (MiniMax-Music3 Community License, Annex A)
+  assert.ok(playlist.items.filter((it) => /mm3-/.test(it.url || '')).every((it) => /AI-generated/.test(it.label) && /\[AI\]$/.test(it.title)));
   assert.equal(playlist.clear(), false, 'exorcise keeps bundled tracks');
   // the flow below assumes a single permanent item
   playlist.items.length = 1;
