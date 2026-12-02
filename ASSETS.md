@@ -14,3 +14,20 @@ Encode command for the public-domain tracks:
 
 The built-in demo track "Moth Hymn for a Dying Valve" is synthesized in code at runtime
 (`web/src/audio/demo-track.js`), so it is not a stored asset.
+
+## Assets generated or drawn by code (not stored files)
+
+| What | Where | License |
+|------|-------|---------|
+| Demo track "Moth Hymn for a Dying Valve" (original, 70 s, 88 BPM, seeded PRNG, rendered with an `OfflineAudioContext`) | `web/src/audio/demo-track.js` | MIT (this repo) |
+| Pixel font used for all HUD text | `core/src/render/pixel_font.cpp` | MIT (this repo), drawn by code |
+| Archetype emblems, caps, corners, rails and wing forms (vector paths and dot-matrix glyphs) | `core/src/costumes/glyphs_c01.cpp` to `glyphs_c04.cpp`, `forms_*.cpp` | MIT (this repo), drawn by code |
+| Page favicon | inline SVG data URI in `web/index.html` | MIT (this repo) |
+
+## Not present
+
+The repository contains no raster images, no font files, no icon packs, no video and no
+third-party audio beyond the three recordings in the table above (checked with `git ls-files` for
+png, jpg, gif, webp, svg, ico, ttf, otf, woff, woff2, wav, mp3, ogg, opus, flac, mp4 and webm).
+Screenshots for the README, if added later under `docs/img/`, are captures of this project's own
+output and get a line here when they land.
