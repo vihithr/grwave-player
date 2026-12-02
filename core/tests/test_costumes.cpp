@@ -30,6 +30,15 @@ ActivationParams energy_only() {
     return p;
 }
 
+// Default weights and thresholds with absolute loudness / brightness maps only: the POSSESSED
+// mechanics tests feed a steady loud signal, which the relative terms would (by design) read as average.
+ActivationParams absolute_maps() {
+    ActivationParams p;
+    p.energy_abs_mix = 1.0f;
+    p.hi_abs_mix = 1.0f;
+    return p;
+}
+
 struct Rig {
     Activation act;
     ActivationParams p;
@@ -117,6 +126,7 @@ GW_TEST(activation_steady_noise_has_no_transitions_after_settling) {
 
 GW_TEST(activation_possessed_is_event_only_with_cooldown_and_bounded_share) {
     Rig r;
+    r.p = absolute_maps();
     r.act.reset();
     r.level(0.9f);
     float start[16];
@@ -146,6 +156,7 @@ GW_TEST(activation_possessed_is_event_only_with_cooldown_and_bounded_share) {
 
 GW_TEST(activation_reduced_motion_never_possessed_and_never_flashes) {
     Rig r;
+    r.p = absolute_maps();
     r.reduced = true;
     r.act.reset();
     r.level(0.9f);
@@ -164,6 +175,7 @@ GW_TEST(activation_reduced_motion_never_possessed_and_never_flashes) {
 
 GW_TEST(activation_flashes_at_most_three_per_second) {
     Rig r;
+    r.p = absolute_maps();
     r.act.reset();
     r.level(0.9f);
     int rises = 0;
@@ -207,6 +219,7 @@ GW_TEST(activation_pause_releases_to_dormant_within_5s_without_flash) {
 
 GW_TEST(activation_reset_snaps_to_dormant_and_clears_cooldown) {
     Rig r;
+    r.p = absolute_maps();
     r.act.reset();
     r.level(0.9f);
     bool possessed = false;
@@ -595,6 +608,18 @@ GW_TEST(pixel_font_and_shapes_basics) {
     GW_CHECK(std::strcmp(buf, "GR`AVE 09 {}}}\n") == 0);
     GW_CHECK(std::fabs(w - pixel_font::width("GR`AVE 09 {}}}", 2.0f)) < 0.001f);
     GW_CHECK(dl.record_count() >= 1 && dl.overflow_count() == 0);
+    // UTF-8: U+02B7 is one glyph (the superscript w), identical to the '`' substitute.
+    GW_CHECK(std::fabs(pixel_font::width("GR\xCA\xB7" "AVE", 2.0f) - pixel_font::width("GR`AVE", 2.0f)) < 0.001f);
+    {
+        DrawList a(4096, 64), b(4096, 64);
+        a.begin();
+        pixel_font::draw(a, 0, 0, 2.0f, "GR\xCA\xB7" "AVE");
+        a.end();
+        b.begin();
+        pixel_font::draw(b, 0, 0, 2.0f, "GR`AVE");
+        b.end();
+        GW_CHECK(a.length() == b.length() && std::memcmp(a.data(), b.data(), sizeof(float) * a.length()) == 0);
+    }
     for (const char* s : {"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789", "-.:/[]#+%_<>=,'!?()*|{}`@ "})
         for (const char* c = s; *c; ++c) GW_CHECK_MSG(*c == ' ' || pixel_font::glyph_rows(*c) != nullptr, "missing glyph %c", *c);
     float xy[16];

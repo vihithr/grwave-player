@@ -40,6 +40,7 @@ void DrawList::begin() {
     str_len_ = 0;
     records_ = 0;
     overflow_ = 0;
+    glow_scale_ = 1.0f;
     put(static_cast<float>(GRWAVE_DRAWLIST_VERSION));
     put(0.0f);
 }
@@ -70,6 +71,7 @@ void DrawList::set_color(int slot, float alpha) {
 
 void DrawList::set_glow(float amount) {
     if (!reserve(3)) return;
+    amount = sanitize(amount) * glow_scale_;
     if (amount < 0.0f) amount = 0.0f;
     if (amount > 1.0f) amount = 1.0f;
     put(kOpSetGlow); put(1); put(sanitize(amount));

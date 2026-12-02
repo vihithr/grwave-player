@@ -19,6 +19,8 @@ void Activation::reset() {
     out_ = ActivationOut{};
     energy_avg_ = 0.0f;
     avg_init_ = false;
+    hi_avg_ = 0.0f;
+    hi_init_ = false;
     onset_base_ = 0.0f;
     onset_mean_ = 0.0f;
     a_ = 0.0f;
@@ -54,7 +56,7 @@ void Activation::update_signals(const float* bands, const float* levels, float d
         energy_avg_ += (energy - energy_avg_) * follow_alpha(dt, p.energy_avg_s);
     }
     const float e_abs = clamp01((energy - p.energy_lo) / maxf(p.energy_span, 1e-3f));
-    const float e_rel = avg_init_ ? clamp01(0.5f + (energy - energy_avg_) * p.energy_rel_gain) : 0.5f;
+    const float e_rel = avg_init_ ? clamp01(p.rel_center + (energy - energy_avg_) * p.energy_rel_gain) : p.rel_center;
     const float energy_n = p.energy_abs_mix * e_abs + (1.0f - p.energy_abs_mix) * e_rel;
     // Low-band onset: rise over a slow baseline, divided by the running mean of that rise.
     float low = 0.0f;
@@ -74,8 +76,18 @@ void Activation::update_signals(const float* bands, const float* levels, float d
     const float sum = lv_l + lv_r;
     const float width = sum > 1e-4f ? clamp01(std::fabs(lv_l - lv_r) / sum) : 0.0f;
 
-    float drive = p.w_energy * energy_n + p.w_hi * clamp01((hi - p.hi_lo) / maxf(p.hi_span, 1e-3f)) + p.w_onset * minf(onset / p.onset_norm, 1.0f) +
-                  p.w_width * width;
+    // Brightness: absolute map blended with brightness relative to this track's own slow average, so a
+    // dull historical recording is not locked out and a bright loud master does not saturate.
+    if (!hi_init_) {
+        if (energy > 0.05f && hi > 0.005f) { hi_avg_ = hi; hi_init_ = true; }
+    } else if (playing) {
+        hi_avg_ += (hi - hi_avg_) * follow_alpha(dt, p.energy_avg_s);
+    }
+    const float h_abs = clamp01((hi - p.hi_lo) / maxf(p.hi_span, 1e-3f));
+    const float h_rel = hi_init_ ? clamp01(p.rel_center + (hi - hi_avg_) / maxf(hi_avg_, p.hi_rel_floor) * p.hi_rel_gain) : p.rel_center;
+    const float hi_n = p.hi_abs_mix * h_abs + (1.0f - p.hi_abs_mix) * h_rel;
+
+    float drive = p.w_energy * energy_n + p.w_hi * hi_n + p.w_onset * minf(onset / p.onset_norm, 1.0f) + p.w_width * width;
     drive = playing ? unit(drive) : 0.0f;
     a_ += (drive - a_) * follow_alpha(dt, drive > a_ ? p.rise_s : p.fall_s);
 

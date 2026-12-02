@@ -23,6 +23,9 @@ struct SceneCtx {
     forms::Look look;     // archetype + reveal/surge for this frame (archetype forms and palette)
     float cut_t;          // 0..1 scene-enter progress after a cut (1 = settled)
     void* mem;            // kSceneMemBytes, 16-byte aligned
+    // S-A addition: the clip the stage set before build() (body, or the part of it a slice wipe
+    // shows). A scene that calls dl.clip_reset() must re-apply dl.clip_rect(clip) afterwards.
+    Rect clip;
 };
 
 struct Scene {

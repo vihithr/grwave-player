@@ -11,6 +11,9 @@
 //   setArchetype(id), setContest(on, periodS)
 //   activation()  [state 0..3, reveal, surge, drive, energy, onset, hi_density, width]
 //   stage()       [archetype, prev, transition_t, mode, turn_elapsed_s]
+//   hasV3                        true when the module exports the ABI v3 scene / Show calls
+//   sceneCount(), sceneName(i), sceneCode(i), setScene(i), setShow(on)
+//   showState()   [scene, prev, cut_t, show_mode, scene_elapsed_s, phase 0 idle/1 boot/2 live/3 lost, phase_t, cuts, boundary_cuts]
 //   destroy()
 //
 // ABI v2 calls are feature-detected: on an ABI v1 module they are no-ops and activation() /
@@ -19,16 +22,19 @@
 export const WINDOW_SIZE = 2048;
 export const PARAM_CONTEST_MODE = 7;
 export const PARAM_CONTEST_PERIOD = 8;
+export const PARAM_SHOW_MODE = 9;
 const TITLE_CAP = 256;
 const DRAW_CAP_FLOATS = 131072;
 const STRINGS_CAP = 8192;
 const BAND_COUNT = 43;
 const ACTIVATION_FLOATS = 8;
 const STAGE_FLOATS = 5;
+const SHOW_FLOATS = 9;
 
 // Shared idle values for cores without ABI v2. Never written.
 const IDLE_ACTIVATION = new Float32Array(ACTIVATION_FLOATS);
 const IDLE_STAGE = new Float32Array([0, 0, 1, 0, 0]);
+const IDLE_SHOW = new Float32Array([0, 0, 1, 0, 0, 2, 0, 0, 0]);
 
 export async function loadWasmCore({
   sampleRate = 44100,
@@ -62,9 +68,14 @@ export class WasmCore {
     this.hasV2 = typeof m._grwave_set_archetype === 'function'
       && typeof m._grwave_activation === 'function'
       && typeof m._grwave_stage === 'function';
+    this.hasV3 = typeof m._grwave_set_scene === 'function'
+      && typeof m._grwave_scene_count === 'function'
+      && typeof m._grwave_scene_name === 'function'
+      && typeof m._grwave_show_state === 'function';
+    this._sceneNames = null;
     this.titlePtr = m._malloc(TITLE_CAP);
     this._title = null;
-    this._cfg = { w: 640, h: 360, dpr: 1, layout: 0, params: [], archetype: 0 };
+    this._cfg = { w: 640, h: 360, dpr: 1, layout: 0, params: [], archetype: 0, scene: 0 };
     this._views = {};
     this.drawList = new Float32Array(0);
     this.drawLength = 0;
@@ -96,6 +107,7 @@ export class WasmCore {
       if (c.params[id] !== undefined) m._grwave_set_param(this.ctx, id, c.params[id]);
     }
     if (this.hasV2) m._grwave_set_archetype(this.ctx, c.archetype);
+    if (this.hasV3) m._grwave_set_scene(this.ctx, c.scene);
     this._title = null;
   }
 
@@ -145,6 +157,62 @@ export class WasmCore {
   stage() {
     if (!this.hasV2) return IDLE_STAGE;
     return this._view('stage', this.m._grwave_stage(this.ctx), STAGE_FLOATS);
+  }
+
+  // -- ABI v3: scenes and Show mode (no-ops / single TELEMETRY entry on older modules) --------
+
+  sceneCount() {
+    return this.hasV3 ? this.m._grwave_scene_count(this.ctx) | 0 : 0;
+  }
+
+  _sceneStrings() {
+    if (!this._sceneNames) {
+      const n = this.sceneCount();
+      const names = [];
+      const codes = [];
+      const fnCode = typeof this.m._grwave_scene_code === 'function';
+      for (let i = 0; i < n; i++) {
+        const p = this.m._grwave_scene_name(this.ctx, i);
+        names.push(p ? this.m.UTF8ToString(p) : '');
+        const q = fnCode ? this.m._grwave_scene_code(this.ctx, i) : 0;
+        codes.push(q ? this.m.UTF8ToString(q) : '');
+      }
+      this._sceneNames = { names, codes };
+    }
+    return this._sceneNames;
+  }
+
+  /** Scene name, e.g. "CANDLE CIRCLE"; '' when out of range. */
+  sceneName(i) {
+    return this._sceneStrings().names[i | 0] || '';
+  }
+
+  /** Scene code, e.g. "S-02"; '' when out of range. */
+  sceneCode(i) {
+    return this._sceneStrings().codes[i | 0] || '';
+  }
+
+  /** Manual scene pick (cuts at once). */
+  setScene(i) {
+    if (!this.hasV3) return;
+    const n = this.sceneCount();
+    const v = i | 0;
+    this._cfg.scene = v < 0 || v >= n ? 0 : v;
+    this.m._grwave_set_scene(this.ctx, this._cfg.scene);
+  }
+
+  /** Show mode: scenes rotate on phrase boundaries (min 24 s per scene). */
+  setShow(on) {
+    if (!this.hasV3) return;
+    this.setParam(PARAM_SHOW_MODE, on ? 1 : 0);
+  }
+
+  /** [scene, prev, cut_t, show_mode, scene_elapsed_s, phase, phase_t, cuts, boundary_cuts]; valid until the next frame(). */
+  showState() {
+    if (!this.hasV3) return IDLE_SHOW;
+    const v = this._view('show', this.m._grwave_show_state(this.ctx), SHOW_FLOATS);
+    this._cfg.scene = v[0] | 0;
+    return v;
   }
 
   setTrackInfo(title, positionS, durationS) {

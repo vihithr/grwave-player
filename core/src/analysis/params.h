@@ -15,18 +15,25 @@ enum ParamId {
     kParamTime = 6,
     kParamContestMode = 7,
     kParamContestPeriod = 8,
+    kParamShowMode = 9,         // 0 manual scene, 1 Show mode (scenes rotate on phrase boundaries)
+    kParamShowMinScene = 10,    // seconds, Show mode minimum per scene (>= 4)
 };
 
 // Activation state machine (Phase 2 design §2).
 struct ActivationParams {
-    // drive = w_energy * energy_n + w_hi * bright + w_onset * min(onset / onset_norm, 1) + w_width * width
+    // drive = w_energy * energy_n + w_hi * hi_n + w_onset * min(onset / onset_norm, 1) + w_width * width
+    // Phase 2b retune (measured on the bundled orchestral recordings and two user tracks, at the default
+    // 0.8 volume and at full volume): both loudness and brightness are mostly RELATIVE to the track's own
+    // running average (rel_center at the average), so a dull 1925 orchestra reaches MANIFEST in its loud
+    // passages, a brickwalled electronic master still moves between AWAKE and MANIFEST, and the volume
+    // slider (the core hears the post-volume signal) barely changes the result.
     // Weights were tuned on recorded demo and AI-track band data: absolute RMS level is nearly flat on
     // mastered music (0.4..0.75 on the -60 dB scale), so brightness and section-relative loudness carry
     // the transformation.
-    float w_energy = 0.36f;
-    float w_hi = 0.46f;
-    float w_onset = 0.12f;
-    float w_width = 0.06f;
+    float w_energy = 0.50f;
+    float w_hi = 0.36f;
+    float w_onset = 0.11f;
+    float w_width = 0.05f;
     float onset_norm = 3.0f;
 
     // energy_n = energy_abs_mix * map(energy) + (1 - energy_abs_mix) * relative loudness.
@@ -34,9 +41,9 @@ struct ActivationParams {
     // (energy_avg_s), so a quiet master still transforms in its louder sections.
     float energy_lo = 0.45f;
     float energy_span = 0.40f;
-    float energy_abs_mix = 0.6f;
+    float energy_abs_mix = 0.2f;
     float energy_avg_s = 12.0f;
-    float energy_rel_gain = 3.0f;
+    float energy_rel_gain = 4.0f;
 
     // onset = low-band rise over its slow baseline, divided by its running mean
     int onset_band_hi = 7;           // bands 0..onset_band_hi
@@ -48,6 +55,10 @@ struct ActivationParams {
     int hi_band_lo = 30;
     float hi_lo = 0.03f;
     float hi_span = 0.17f;
+    float hi_abs_mix = 0.2f;         // hi_n = mix * absolute map + (1 - mix) * relative to the track average
+    float hi_rel_gain = 0.8f;        // relative brightness: 0.5 + (hi - avg) / avg * gain
+    float hi_rel_floor = 0.02f;
+    float rel_center = 0.25f;        // value of both relative terms at the track's own average
     float rise_s = 0.6f;             // follower A of drive
     float fall_s = 2.0f;
 
@@ -58,8 +69,8 @@ struct ActivationParams {
     float min_dwell_s = 1.2f;
 
     float surge_onset = 2.5f;        // surge = onset > surge_onset AND A > surge_level
-    float surge_level = 0.62f;
-    float climax_level = 0.78f;      // climax = A > climax_level held for climax_hold_s
+    float surge_level = 0.56f;
+    float climax_level = 0.70f;      // climax = A > climax_level held for climax_hold_s
     float climax_hold_s = 2.0f;
     float possess_after_manifest_s = 3.0f;   // POSSESSED needs this long in MANIFEST first
 
@@ -82,6 +93,23 @@ struct ContestParams {
     float quiet_s = 0.5f;            // ... for this long
     float transition_s = 0.35f;
     float transition_reduced_s = 0.2f;
+};
+
+// Show Director (Phase 2b design).
+struct ShowParams {
+    float min_scene_s = 24.0f;      // Show mode: a scene stays at least this long ...
+    float grace_s = 8.0f;           // ... then waits this long for a phrase boundary, else cuts on time
+    float boundary_onset = 1.6f;    // phrase boundary: activation onset ratio above this on a beat ...
+    float boundary_flux = 0.5f;     // ... or a spectral change (new chord / section) above this ...
+    float boundary_quiet_s = 0.5f;  // ... or this long near silence
+    float contest_gap_s = 3.0f;     // never cut within this long of an archetype switch
+    float boot_s = 2.4f;            // first play
+    float relock_s = 0.9f;          // play again after SIGNAL LOST
+    float lost_s = 3.2f;            // SIGNAL LOST hold when nothing plays next
+    float lost_min_s = 1.4f;        // shown at least this long even when the next track starts
+    float cut_s = 0.7f;             // scene-enter progress (SceneCtx::cut_t) after a cut
+    float card_s = 1.8f;            // scene title card after a cut
+    float end_window_s = 1.5f;      // reset within this long of the track end = natural end
 };
 
 struct Params {
@@ -110,6 +138,7 @@ struct Params {
 
     ActivationParams act;
     ContestParams contest;
+    ShowParams show;
 };
 
 constexpr int kDefaultWindow = 2048;

@@ -4,7 +4,8 @@
 // Instrument substitutes (single bytes):
 //   '{'  filled block  (stands for U+25AE)
 //   '}'  hollow block  (stands for U+25AF)
-//   '`'  superscript w (the w in GRʷAVE)
+//   '`'  superscript w (the w in GRʷAVE); UTF-8 U+02B7 draws the same glyph
+// Strings are read as UTF-8: one glyph per code point, other non-ASCII code points draw the box.
 //   '@'  right-pointing play triangle
 // Unknown bytes draw as a small hollow box so missing glyphs are visible, never silent.
 #pragma once

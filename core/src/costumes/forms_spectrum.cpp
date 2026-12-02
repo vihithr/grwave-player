@@ -270,7 +270,7 @@ void bars_wisps(DrawList& dl, const Look& k, const Metrics& m, const float* band
 
 // ---- caps ------------------------------------------------------------------------------------
 
-void caps(DrawList& dl, const Look& k, const Metrics& m, const float* peaks, int count) {
+void caps(DrawList& dl, const Look& k, const Metrics& m, const float* bands, const float* peaks, int count) {
     const float bw = m.grid.bar_w;
     const float cap_h = clampf(m.pitch * 0.45f, 1.5f, 4.0f);
     const float tick_a = (1.0f - k.r2);
@@ -303,11 +303,29 @@ void caps(DrawList& dl, const Look& k, const Metrics& m, const float* peaks, int
         }
         return;
     }
+    // POSSESSED thins the glyph caps out: only held peaks (a peak standing clear of its bar that is
+    // also a local maximum) keep the glyph; every other bar keeps a plain accent tick on its peak.
+    auto glyph_cap = [&](int b) {
+        if (k.surge < 0.05f) return true;
+        const float p = unit(peaks[b]);
+        const float held = p - unit(bands[b]);
+        const float l = b > 0 ? unit(peaks[b - 1]) : 0.0f;
+        const float r = b + 1 < count ? unit(peaks[b + 1]) : 0.0f;
+        return held > 0.035f && p > 0.2f && p >= l && p >= r;
+    };
+    if (k.surge >= 0.05f) {
+        k.color(dl, k.acc(kAccentHot), 0.95f * k.r2);
+        for (int b = 0; b < count; ++b) {
+            const float p = unit(peaks[b]);
+            if (p < 0.015f || glyph_cap(b)) continue;
+            dl.rect(m.grid.x(b, m.plot) + 0.08f * bw, m.plot.bottom() - p * m.plot.h - cap_h, bw * 0.84f, cap_h);
+        }
+    }
     // fill pass, then stroke pass
     k.color(dl, k.acc(kAccent), 0.26f * k.r2);
     for (int b = 0; b < count; ++b) {
         const float p = unit(peaks[b]);
-        if (p < 0.015f) continue;
+        if (p < 0.015f || !glyph_cap(b)) continue;
         const float xc = m.grid.x(b, m.plot) + 0.5f * bw;
         const glyph::Xform xf{xc - 0.5f * gsz, m.plot.bottom() - p * m.plot.h - gsz, gsz, 0};
         glyph::fill(dl, k.a->cap, xf);
@@ -316,7 +334,7 @@ void caps(DrawList& dl, const Look& k, const Metrics& m, const float* peaks, int
     k.color(dl, k.acc(kAccentHot), 0.98f * k.r2);
     for (int b = 0; b < count; ++b) {
         const float p = unit(peaks[b]);
-        if (p < 0.015f) continue;
+        if (p < 0.015f || !glyph_cap(b)) continue;
         const float xc = m.grid.x(b, m.plot) + 0.5f * bw;
         const glyph::Xform xf{xc - 0.5f * gsz, m.plot.bottom() - p * m.plot.h - gsz, gsz, 0};
         glyph::stroke(dl, k.a->cap, xf, lw);
@@ -404,7 +422,7 @@ void spectrum(DrawList& dl, const Look& k, Rect plot, const float* bands, const 
             default: bars_segments(dl, k, m, bands, count, k.r2); break;
         }
     }
-    caps(dl, k, m, peaks, count);
+    caps(dl, k, m, bands, peaks, count);
     burst(dl, k, plot, peaks, count);
 }
 

@@ -1,0 +1,492 @@
+// S-03 PROCESSION: a shadow-play parade on one horizon line.
+// Feature -> visual: beat -> a spirit figure enters; onset + crest at the beat -> its size;
+// flux -> walking pace of the whole parade; high -> lantern brightness and glow.
+// States: DORMANT hollow specimen markers on a ruled horizon; AWAKE a faint backlit screen,
+// filled silhouettes; MANIFEST the screen opens, figures take the archetype bar form / cap glyph,
+// the rail pattern hangs over the screen; POSSESSED the archetype emblem rises as a giant shadow
+// behind the parade (dot matrix lit by the spectrum), spirits levitate, lantern sparks rise.
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
+#include "render/glyph.h"
+#include "render/pixel_font.h"
+#include "render/shapes.h"
+#include "render/theme_slots.h"
+#include "scenes/scene.h"
+
+namespace grwave {
+
+namespace {
+
+constexpr int kMaxFigures = 28;
+constexpr float kBasePace = 48.0f;      // stage units per second at PACE 1.0
+constexpr float kMinSpawnGap = 0.16f;   // seconds between two spawns
+
+struct Figure {
+    float x;        // feet position, stage units from body.x
+    float h;        // height in stage units
+    float phase;    // gait phase (radians)
+    float seed;     // 0..1 per-figure variation
+    int id;         // running number shown on DORMANT markers
+    int live;
+};
+
+struct State {
+    Figure fig[kMaxFigures];
+    float t;
+    float last_spawn;
+    float pace;
+    int serial;
+};
+static_assert(sizeof(State) <= kSceneMemBytes, "PROCESSION state exceeds scene memory");
+
+struct Line {
+    char buf[64];
+    TextBuf t{buf, 63, 0};
+    const char* str() {
+        buf[t.len] = '\0';
+        return buf;
+    }
+};
+
+float snap(float v, float hair) { return maxf(hair, std::floor(v / hair + 0.5f) * hair); }
+
+void reset(void* mem) {
+    State* s = static_cast<State*>(mem);
+    std::memset(s, 0, sizeof(State));
+    s->pace = 0.5f;
+    s->last_spawn = -10.0f;
+}
+
+void spawn(State& s, const Features& ft, float body_w_u) {
+    const float drive = clamp01(0.55f * unit(ft.onset) + 0.45f * unit(ft.crest));
+    // shortcut: +-10 % per-figure jitter so a steady beat is not a row of clones; remove if
+    // real tracks already vary enough through onset and crest.
+    const float jit = 0.9f + 0.2f * hash01(static_cast<unsigned>(s.serial) * 747796405u + 3u);
+    const float h = (46.0f + 84.0f * drive) * jit;
+    const float gap = 0.42f * h + 10.0f;
+    float x = -0.45f * h;
+    // Queue behind the last figure still waiting at the entrance.
+    for (const Figure& f : s.fig)
+        if (f.live && f.x - gap < x) x = f.x - gap;
+    if (x < -0.9f * body_w_u) return;   // queue full: the parade is saturated
+    int slot = -1;
+    for (int i = 0; i < kMaxFigures; ++i)
+        if (!s.fig[i].live) { slot = i; break; }
+    if (slot < 0) {   // recycle the figure furthest along
+        slot = 0;
+        for (int i = 1; i < kMaxFigures; ++i)
+            if (s.fig[i].x > s.fig[slot].x) slot = i;
+    }
+    Figure& f = s.fig[slot];
+    f.x = x;
+    f.h = h;
+    f.phase = 0.0f;
+    f.seed = hash01(static_cast<unsigned>(s.serial) * 2654435761u + 17u);
+    f.id = ++s.serial % 100;
+    f.live = 1;
+}
+
+void advance(State& s, const Frame& fr, const Features& ft, float dt, float body_w_u) {
+    if (!(dt > 0.0f)) return;
+    s.t += dt;
+    const float target = fr.reduced_motion ? 0.3f + 0.3f * unit(ft.flux) : 0.35f + 1.65f * unit(ft.flux);
+    s.pace += (target - s.pace) * (1.0f - std::exp(-dt / 0.6f));
+    if (ft.beat && s.t - s.last_spawn >= kMinSpawnGap) {
+        spawn(s, ft, body_w_u);
+        s.last_spawn = s.t;
+    }
+    const float v = kBasePace * s.pace;
+    for (Figure& f : s.fig) {
+        if (!f.live) continue;
+        f.x += v * dt;
+        f.phase += v * dt / (0.42f * f.h) * kPi;
+        if (f.phase > 1000.0f) f.phase -= 1000.0f;
+        if (f.x - 0.5f * f.h > body_w_u) f.live = 0;
+    }
+}
+
+// ---- drawing ----------------------------------------------------------------------------------
+
+struct Ctx {
+    DrawList& dl;
+    const Frame& fr;
+    const forms::Look& k;
+    float u;
+    float hz;          // horizon y (px)
+    float glow;        // state glow 0..1 (0 in DORMANT)
+    float high;
+    float left;        // body left edge (px)
+};
+
+struct Pose {
+    float hx, hy;      // lantern hand
+    float pole;        // pole length factor (of H)
+};
+
+// Gait offset (px, negative = up) for the archetype bar form.
+float bob(BarForm form, float ph, float H, bool reduced) {
+    if (reduced) return 0.0f;
+    switch (form) {
+        case kBarPetals: return -std::fabs(std::sin(ph)) * 0.10f * H;   // dancing hop
+        case kBarStrips: return -std::fabs(std::sin(0.5f * ph)) * 0.14f * H;   // two-foot hop
+        case kBarWisps: return -0.06f * H - 0.03f * H * std::sin(0.5f * ph);   // hovering glide
+        default: return -std::fabs(std::sin(ph)) * 0.025f * H;   // stride
+    }
+}
+
+void quad(DrawList& dl, float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3) {
+    const float xy[8] = {x0, y0, x1, y1, x2, y2, x3, y3};
+    dl.polygon(4, xy);
+}
+
+// DORMANT / AWAKE: a neutral specimen marker (hollow, then filled as the screen lights up).
+void marker(const Ctx& c, const Figure& f, float fx, float H, float a, float fill) {
+    DrawList& dl = c.dl;
+    const float lw = c.k.hair;
+    const float stride = c.fr.reduced_motion ? 0.0f : std::sin(f.phase) * 0.07f * H;
+    const float y = c.hz;
+    const Rect body{fx - 0.12f * H, y - 0.66f * H, 0.24f * H, 0.58f * H};
+    const Rect head{fx - 0.09f * H, y - 0.9f * H, 0.18f * H, 0.18f * H};
+    if (fill > 0.01f) {
+        c.k.color(dl, kSlotVoid, a * fill);
+        dl.rect(body.x, body.y, body.w, body.h);
+        dl.rect(head.x, head.y, head.w, head.h);
+    }
+    c.k.color(dl, kSlotInk, 0.72f * a);
+    dl.rect_stroke(body.x, body.y, body.w, body.h, lw);
+    dl.rect_stroke(head.x, head.y, head.w, head.h, lw);
+    dl.line(fx - 0.05f * H, y - 0.08f * H, fx - 0.05f * H + stride, y, lw);
+    dl.line(fx + 0.05f * H, y - 0.08f * H, fx + 0.05f * H - stride, y, lw);
+    // lantern stub: a lamp square on a short arm, brightness = high
+    const float lx = fx + 0.24f * H, ly = y - 0.62f * H;
+    dl.line(fx + 0.12f * H, y - 0.5f * H, lx, ly, lw);
+    c.k.color(dl, kSlotPrimary, (0.25f + 0.75f * c.high) * a);
+    const float ls = 0.07f * H;
+    dl.rect(lx - 0.5f * ls, ly, ls, ls);
+}
+
+// MANIFEST: the archetype figure. Silhouette in void, rim details in accent. Returns the lantern hand.
+Pose spirit(const Ctx& c, const Figure& f, float fx, float fy, float H, float a) {
+    DrawList& dl = c.dl;
+    const forms::Look& k = c.k;
+    const float lw = maxf(k.hair, 0.018f * H);
+    const bool rm = c.fr.reduced_motion;
+    const float sw = rm ? 0.0f : std::sin(f.phase);
+    Pose p{fx + 0.15f * H, fy - 0.5f * H, 0.38f};
+    float head_cy = fy - 0.8f * H;
+    float head_sz = 0.34f * H;
+
+    switch (k.a->bar) {
+        case kBarPetals: {   // dancer: flared petal skirt, petal bodice, arms raised and waving
+            const float swish = sw * 0.05f * H;
+            k.color(dl, kSlotVoid, a);
+            const float sk[12] = {fx - 0.07f * H, fy - 0.46f * H, fx + 0.07f * H, fy - 0.46f * H,
+                                  fx + 0.27f * H + swish, fy - 0.12f * H, fx + 0.12f * H + swish, fy - 0.07f * H,
+                                  fx - 0.12f * H + swish, fy - 0.07f * H, fx - 0.27f * H + swish, fy - 0.12f * H};
+            dl.polygon(6, sk);
+            quad(dl, fx, fy - 0.70f * H, fx + 0.09f * H, fy - 0.58f * H, fx, fy - 0.44f * H, fx - 0.09f * H, fy - 0.58f * H);
+            const float kick = rm ? 0.0f : sw * 0.08f * H;
+            dl.line(fx - 0.05f * H, fy - 0.08f * H, fx - 0.05f * H - kick, fy, lw * 1.6f);
+            dl.line(fx + 0.05f * H, fy - 0.08f * H, fx + 0.05f * H + kick, fy, lw * 1.6f);
+            const float wave = rm ? 0.0f : std::sin(f.phase * 1.5f + f.seed * 6.0f) * 0.06f * H;
+            const float la[6] = {fx - 0.06f * H, fy - 0.64f * H, fx - 0.2f * H, fy - 0.74f * H, fx - 0.25f * H - wave, fy - 0.9f * H};
+            const float ra[6] = {fx + 0.06f * H, fy - 0.64f * H, fx + 0.2f * H, fy - 0.74f * H, fx + 0.25f * H + wave, fy - 0.9f * H};
+            dl.polyline(lw * 1.6f, 3, la);
+            dl.polyline(lw * 1.6f, 3, ra);
+            k.color(dl, k.acc(kAccent), 0.9f * a);   // marigold hem and bodice rim
+            const float hem[8] = {sk[10], sk[11], sk[8], sk[9], sk[6], sk[7], sk[4], sk[5]};
+            dl.polyline(lw, 4, hem);
+            k.color(dl, k.acc(kAccent2), 0.85f * a);   // magenta petal seams
+            dl.line(fx, fy - 0.46f * H, fx + swish * 0.6f, fy - 0.08f * H, lw);
+            dl.line(fx - 0.035f * H, fy - 0.46f * H, fx - 0.16f * H + swish, fy - 0.09f * H, lw);
+            dl.line(fx + 0.035f * H, fy - 0.46f * H, fx + 0.16f * H + swish, fy - 0.09f * H, lw);
+            p = Pose{ra[4], ra[5], 0.06f};
+            head_cy = fy - 0.80f * H;
+            head_sz = 0.30f * H;
+            break;
+        }
+        case kBarStrips: {   // hopping figure, arms out front, a paper strip over the face
+            k.color(dl, kSlotVoid, a);
+            dl.rect(fx - 0.10f * H, fy - 0.68f * H, 0.20f * H, 0.66f * H);
+            quad(dl, fx - 0.10f * H, fy - 0.02f * H, fx + 0.10f * H, fy - 0.02f * H, fx + 0.13f * H, fy, fx - 0.13f * H, fy);
+            dl.rect(fx, fy - 0.63f * H, 0.32f * H, 0.065f * H);
+            k.color(dl, k.acc(kAccent2), 0.55f * a);   // robe seam
+            dl.line(fx - 0.02f * H, fy - 0.62f * H, fx - 0.02f * H, fy - 0.04f * H, lw);
+            p = Pose{fx + 0.31f * H, fy - 0.6f * H, 0.0f};
+            head_cy = fy - 0.83f * H;
+            head_sz = 0.28f * H;
+            break;
+        }
+        case kBarWisps: {   // floating robed spirit, ragged hem, wisp trail behind
+            const float fl = sw * 0.03f * H;
+            k.color(dl, kSlotVoid, a);
+            const float rb[16] = {fx - 0.06f * H, fy - 0.70f * H, fx + 0.07f * H, fy - 0.70f * H,
+                                  fx + 0.15f * H, fy - 0.45f * H, fx + 0.21f * H + fl, fy - 0.10f * H,
+                                  fx + 0.10f * H + fl, fy - 0.16f * H, fx + 0.01f * H + fl, fy - 0.06f * H,
+                                  fx - 0.10f * H + fl, fy - 0.15f * H, fx - 0.22f * H + fl, fy - 0.08f * H};
+            const float rb2[4] = {fx - 0.16f * H, fy - 0.45f * H, fx - 0.06f * H, fy - 0.70f * H};
+            float all[20];
+            std::memcpy(all, rb, sizeof(rb));
+            std::memcpy(all + 16, rb2, sizeof(rb2));
+            dl.polygon(10, all);
+            k.color(dl, k.acc(kAccent2), 0.8f * a);
+            dl.polyline(lw, 10, all);
+            // wisp trail
+            float xy[12];
+            int n = 0;
+            for (int i = 0; i < 6; ++i) {
+                const float tt = static_cast<float>(i + 1);
+                const float x = fx - (0.18f + 0.11f * tt) * H;
+                if (x < c.left) break;   // the trail enters from the wings dot by dot
+                xy[2 * n] = x;
+                xy[2 * n + 1] = fy - 0.36f * H + (rm ? 0.0f : std::sin(f.phase * 0.7f + tt * 0.9f) * 0.05f * H);
+                ++n;
+            }
+            k.color(dl, k.acc(kAccent2), 0.55f * a);
+            if (n > 0) dl.dots(maxf(k.hair * 1.5f, 0.035f * H), n, xy);
+            p = Pose{fx + 0.15f * H, fy - 0.48f * H, 0.38f};
+            head_cy = fy - 0.84f * H;
+            head_sz = 0.30f * H;
+            break;
+        }
+        default: {   // robed walker, curved ribs across the robe
+            const float fl = sw * 0.03f * H;
+            k.color(dl, kSlotVoid, a);
+            quad(dl, fx - 0.11f * H, fy - 0.68f * H, fx + 0.11f * H, fy - 0.68f * H,
+                 fx + 0.23f * H + fl, fy - 0.05f * H, fx - 0.23f * H + fl, fy - 0.05f * H);
+            const float st = rm ? 0.0f : sw * 0.06f * H;
+            dl.line(fx - 0.07f * H, fy - 0.06f * H, fx - 0.07f * H + st, fy, lw * 1.8f);
+            dl.line(fx + 0.07f * H, fy - 0.06f * H, fx + 0.07f * H - st, fy, lw * 1.8f);
+            dl.line(fx + 0.08f * H, fy - 0.62f * H, fx + 0.16f * H, fy - 0.5f * H, lw * 2.2f);
+            k.color(dl, k.acc(kAccent), 0.85f * a);
+            for (int i = 0; i < 4; ++i) {
+                const float yy = fy - (0.58f - 0.12f * static_cast<float>(i)) * H;
+                const float t = (fy - 0.68f * H - yy) / (-0.63f * H);
+                const float half = (0.11f + 0.12f * t) * H * 0.72f;
+                const float cx = fx + fl * t;
+                const float xy[6] = {cx - half, yy + 0.05f * H, cx, yy, cx + half, yy + 0.05f * H};
+                dl.polyline(lw, 3, xy);
+            }
+            p = Pose{fx + 0.16f * H, fy - 0.5f * H, 0.38f};
+            break;
+        }
+    }
+
+    // head: the archetype cap glyph as a cut-out with an accent rim
+    const glyph::Xform xf{fx - 0.5f * head_sz, head_cy - 0.5f * head_sz, head_sz, 0};
+    k.color(dl, kSlotVoid, a);
+    glyph::fill(dl, k.a->cap, xf);
+    k.color(dl, k.acc(kAccentHot), 0.9f * a);
+    glyph::stroke(dl, k.a->cap, xf, maxf(k.hair, head_sz * 0.05f));
+
+    if (k.a->bar == kBarStrips) {   // the paper strip hangs over the face and flutters with the hop
+        const float fl = rm ? 0.0f : std::cos(0.5f * f.phase) * 0.05f * H;
+        const float x0 = fx + 0.02f * H, y0 = head_cy - 0.05f * H, w = 0.085f * H, len = 0.3f * H;
+        k.color(dl, k.acc(kAccent2), 0.95f * a);
+        quad(dl, x0, y0, x0 + w, y0, x0 + w + fl, y0 + len, x0 + fl, y0 + len);
+        k.color(dl, k.acc(kAccent), 0.95f * a);
+        for (int i = 0; i < 3; ++i) {
+            const float t = (0.25f + 0.25f * static_cast<float>(i));
+            const float mw = w * (i == 1 ? 0.4f : 0.7f);
+            dl.rect(x0 + fl * t + 0.5f * (w - mw), y0 + t * len, mw, maxf(k.hair, 0.02f * H));
+        }
+    }
+    return p;
+}
+
+void lantern(const Ctx& c, const Figure& f, const Pose& p, float H, float a, float* spark_xy, int* spark_n) {
+    DrawList& dl = c.dl;
+    const forms::Look& k = c.k;
+    const float lw = maxf(k.hair, 0.016f * H);
+    const float tx = p.hx + 0.36f * p.pole * H, ty = p.hy - p.pole * H;
+    if (p.pole > 0.0f) {
+        k.color(dl, kSlotVoid, a);
+        dl.line(p.hx, p.hy, tx, ty, lw * 1.5f);
+        k.color(dl, kSlotInkDim, 0.6f * a);
+        dl.line(p.hx, p.hy, tx, ty, lw * 0.6f);
+    }
+    const float sway = c.fr.reduced_motion ? 0.0f : std::sin(f.phase * 0.5f + 1.3f) * 0.02f * H;
+    const float lwid = 0.10f * H, lh = 0.13f * H;
+    const float lx = tx - 0.5f * lwid + sway, ly = ty + 0.04f * H;
+    k.color(dl, kSlotInkDim, 0.7f * a);
+    dl.line(tx, ty, tx + sway, ly, k.hair);
+    const float flick = 0.88f + 0.24f * f.seed;
+    const float lit = clamp01(c.high * flick);
+    dl.set_glow(c.glow * (0.3f + 0.7f * lit));
+    k.color(dl, k.acc(kAccentHot), (0.3f + 0.7f * lit) * a);
+    shapes::chamfer_fill(dl, Rect{lx, ly, lwid, lh}, 0.25f * lwid);
+    dl.set_glow(0.0f);
+    k.color(dl, kSlotVoid, a);
+    dl.rect(lx + 0.2f * lwid, ly + 0.45f * lh, 0.6f * lwid, maxf(k.hair, 0.12f * lh));
+    if (spark_xy && *spark_n < 4 * kMaxFigures) {
+        spark_xy[2 * *spark_n] = lx + 0.5f * lwid;
+        spark_xy[2 * *spark_n + 1] = ly;
+        ++*spark_n;
+    }
+}
+
+void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
+    State& s = *static_cast<State*>(c.mem);
+    static const Features kNone{};
+    const Features& ft = fr.feat ? *fr.feat : kNone;
+    const forms::Look& k = c.look;
+    const Rect B = c.body;
+    const float u = c.u;
+    if (!(B.w > 8.0f && B.h > 8.0f) || !k.a) return;
+    const float body_w_u = B.w / u;
+    advance(s, fr, ft, c.dt, body_w_u);
+
+    const float enter = smooth01(c.cut_t);
+    const float glow = 0.3f * k.r2 + 0.7f * k.surge;
+    const float hz = B.y + 0.74f * B.h;
+    const Ctx cx{dl, fr, k, u, hz, glow, unit(ft.high), B.x};
+    const float hair = k.hair;
+
+    // ---- the backlit screen (AWAKE and up). It opens taller with each state.
+    const float open = clamp01(0.45f * k.r1 + 0.35f * k.r2 + 0.2f * k.surge) * enter;
+    const float sx = B.x + 0.04f * B.w, sw = 0.92f * B.w;
+    const float sh = B.h * 0.64f * open;
+    const float st = hz - sh;
+    if (open > 0.01f) {
+        k.color(dl, kSlotInkDim, 0.10f * k.r1 * (1.0f - k.r2));
+        dl.rect(sx, st, sw, sh);
+        k.color(dl, k.acc(kAccentField), 0.20f * k.r2 * (1.0f - 0.5f * k.surge));
+        dl.rect(sx, st, sw, sh);
+        if (k.surge > 0.01f) {
+            k.color(dl, k.acc(kAccentGlow), 0.26f * k.surge);
+            dl.rect(sx, st, sw, sh);
+        }
+        k.color(dl, kSlotInkDim, 0.45f * open);
+        dl.line(sx, st, sx, hz, hair);
+        dl.line(sx + sw, st, sx + sw, hz, hair);
+        dl.line(sx, st, sx + sw, st, hair);
+        // the rail pattern hangs from the screen's top edge
+        if (k.r1 > 0.01f) {
+            forms::Look kr = k;
+            kr.alpha *= k.r1 * open;
+            const float rh = clampf(13.0f * u, 8.0f, 30.0f);
+            forms::rail(dl, kr, Rect{sx, st + hair, sw, rh}, fr.bands, kBandCount, true);
+        }
+    }
+
+    // ---- POSSESSED: the archetype emblem rises behind the screen as a giant shadow
+    if (k.surge > 0.02f && open > 0.05f && k.a->emblem.matrix) {
+        const float gs = minf(sh * 1.02f, sw * 0.5f);
+        const float rise = fr.reduced_motion ? 0.0f : (1.0f - k.surge) * 0.25f * gs;
+        const Rect gb{B.cx() - 0.5f * gs, hz - gs + rise, gs, gs};
+        // A shadow is solid: every masked cell, not a spectrum fill.
+        static const float kSolid[kBandCount] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                                                 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+        glyph::matrix(dl, k.a->emblem, gb, kSolid, kBandCount, 1.0f, 0.9f, kSlotVoid, 0.8f * k.surge * k.alpha,
+                      k.acc(kAccentInk), 0.0f);
+        dl.set_glow(glow * 0.6f);
+        k.color(dl, k.acc(kAccentHot), 0.45f * k.surge);
+        glyph::stroke(dl, k.a->emblem, glyph::Xform{gb.x, gb.y, gs, 0}, maxf(hair, gs * 0.006f));
+        dl.set_glow(0.0f);
+    }
+
+    // ---- horizon: one line, a ruler beneath it (clinical), accent seeping in
+    {
+        const float half = 0.5f * B.w * smooth01(minf(1.0f, c.cut_t * 1.6f));
+        k.color(dl, kSlotInkDim, 0.85f);
+        dl.line(B.cx() - half, hz, B.cx() + half, hz, maxf(hair, 1.0f * u));
+        if (k.r1 > 0.01f) {
+            k.color(dl, k.acc(kAccent), 0.8f * k.r1);
+            dl.line(B.cx() - half, hz, B.cx() + half, hz, maxf(hair, 1.0f * u));
+        }
+        const float pitch = 12.0f * u;
+        const int n = static_cast<int>(2.0f * half / pitch);
+        if (n >= 2) {
+            k.color(dl, kSlotInkDim, 0.5f);
+            shapes::tick_scale(dl, B.cx() - half, hz, static_cast<float>(n) * pitch, false, n, 10, 2.5f * u, 6.0f * u, 1, hair);
+        }
+        // two flat ground layers
+        k.color(dl, kSlotGrid, 0.9f);
+        dl.line(B.x, hz + 0.09f * B.h, B.right(), hz + 0.09f * B.h, hair);
+        dl.line(B.x, hz + 0.17f * B.h, B.right(), hz + 0.17f * B.h, hair);
+    }
+
+    // ---- figures
+    float spark[2 * 4 * kMaxFigures];
+    int spark_n = 0;
+    int marchers = 0;
+    const float label_px = snap(1.0f * u, hair);
+    for (const Figure& f : s.fig) {
+        if (!f.live) continue;
+        const float H = f.h * u;
+        const float fx = B.x + f.x * u;
+        // Figures emerge from and fade into the wings, so nothing is drawn outside the body.
+        const float edge = clamp01(minf(fx - B.x - 0.35f * H, B.right() - fx - 0.5f * H) / (0.5f * H)) * enter;
+        if (edge <= 0.01f) continue;
+        ++marchers;
+        const float a_marker = (1.0f - k.r2) * edge;
+        if (a_marker > 0.01f) {
+            marker(cx, f, fx, H, a_marker, k.r1);
+            if (k.r1 < 0.6f) {
+                Line id;
+                id.t.append_uint(static_cast<unsigned>(f.id), 2);
+                k.color(dl, kSlotHudDim, a_marker * (1.0f - k.r1));
+                pixel_font::draw(dl, fx, hz + 9.0f * u, label_px, id.str(), kAlignCenter, 1.0f, fr.text_sink);
+            }
+        }
+        if (k.r2 > 0.01f) {
+            const float lift = fr.reduced_motion ? 0.0f : k.surge * (0.08f + 0.1f * f.seed) * H;
+            const float fy = hz + bob(k.a->bar, f.phase, H, fr.reduced_motion) - lift;
+            const Pose p = spirit(cx, f, fx, fy, H, k.r2 * edge);
+            lantern(cx, f, p, H, k.r2 * edge, edge > 0.9f ? &spark[0] : nullptr, &spark_n);
+        }
+    }
+
+    // ---- POSSESSED: sparks / petals rise from every lantern
+    if (k.surge > 0.03f && !fr.reduced_motion && spark_n > 0) {
+        float xy[2 * 4 * kMaxFigures];
+        const float spread = (0.4f + k.a->burst_spread) * 60.0f * u;
+        for (int pass = 0; pass < 3; ++pass) {
+            int n = 0;
+            for (int i = 0; i < spark_n; ++i) {
+                for (int j = 0; j < 4; ++j) {
+                    if ((i + j) % 3 != pass || n >= 4 * kMaxFigures) continue;
+                    const unsigned seed = static_cast<unsigned>(i * 13 + j * 7 + 3);
+                    const float ph = std::fmod(s.t * 0.8f + hash01(seed), 1.0f);
+                    const float side = hash01(seed + 77u) * 2.0f - 1.0f;
+                    const float x = spark[2 * i] + side * ph * spread * 0.5f;
+                    const float y = spark[2 * i + 1] - ph * spread;
+                    if (x < B.x || x > B.right() || y < B.y) continue;
+                    xy[2 * n] = x;
+                    xy[2 * n + 1] = y;
+                    ++n;
+                }
+            }
+            if (n == 0) continue;
+            dl.set_glow(glow);
+            k.color(dl, k.acc(pass == 0 ? kAccent : (pass == 1 ? kAccent2 : kAccent3)), 0.9f * k.surge);
+            dl.dots(maxf(hair * 2.0f, 2.2f * u), n, xy);
+        }
+        dl.set_glow(0.0f);
+    }
+
+    // ---- readouts
+    const float px = snap(1.5f * u, hair);
+    const float ry = B.bottom() - 7.0f * px - 6.0f * u;
+    Line l;
+    l.t.append("MARCHERS ");
+    l.t.append_uint(static_cast<unsigned>(marchers), 2);
+    l.t.append("  PACE ");
+    l.t.append_fixed1(s.pace);
+    k.color(dl, kSlotHud, 1.0f);
+    pixel_font::draw(dl, B.x + 8.0f * u, ry, px, l.str(), kAlignLeft, 1.0f, fr.text_sink);
+    Line r;
+    r.t.append("LANTERN ");
+    r.t.append_uint(static_cast<unsigned>(unit(ft.high) * 100.0f + 0.5f), 2);
+    r.t.append("%");
+    k.color(dl, kSlotHudDim, 1.0f);
+    pixel_font::draw(dl, B.right() - 8.0f * u, ry, px, r.str(), kAlignRight, 1.0f, fr.text_sink);
+}
+
+}  // namespace
+
+const Scene kSceneProcession = {"S-03", "PROCESSION", "MARCHERS", &reset, &build};
+
+}  // namespace grwave

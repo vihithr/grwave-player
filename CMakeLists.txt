@@ -38,8 +38,14 @@ set(GRWAVE_CORE_SOURCES
   core/src/costumes/forms_dial.cpp
   core/src/costumes/forms_rail.cpp
   core/src/costumes/forms_field.cpp
-  core/src/layouts/telemetry.cpp
+  core/src/analysis/features.cpp
+  core/src/layouts/stage.cpp
+  core/src/show/director.cpp
 )
+# Scenes: one file per scene plus the registry (weak placeholders keep the link green while
+# scene files land). CONFIGURE_DEPENDS re-globs when a scene file is added.
+file(GLOB GRWAVE_SCENE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/core/src/scenes/*.cpp)
+list(APPEND GRWAVE_CORE_SOURCES ${GRWAVE_SCENE_SOURCES})
 
 # Object library so every exported symbol reaches the WASM link without whole-archive tricks.
 add_library(grwave_core OBJECT ${GRWAVE_CORE_SOURCES})
@@ -59,13 +65,9 @@ endif()
 
 if(GRWAVE_BUILD_TESTS)
   enable_testing()
-  add_executable(grwave_tests
-    core/tests/test_main.cpp
-    core/tests/test_analysis.cpp
-    core/tests/test_dynamics.cpp
-    core/tests/test_drawlist.cpp
-    core/tests/test_costumes.cpp
-  )
+  # Every core/tests/test_*.cpp joins the runner (scene owners add their own test files).
+  file(GLOB GRWAVE_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/core/tests/test_*.cpp)
+  add_executable(grwave_tests ${GRWAVE_TEST_SOURCES})
   target_link_libraries(grwave_tests PRIVATE grwave_core)
   target_include_directories(grwave_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/src)
   if(MSVC)
@@ -113,8 +115,16 @@ if(GRWAVE_BUILD_TESTS)
     draw_list_fits_capacity_in_possessed_wipe_at_2560x1440
     glyph_trace_scan_and_matrix_modes
     pixel_font_and_shapes_basics
+    features_on_synthetic_signals
+    features_onset_beats_and_flux
+    director_boot_cut_timing_and_signal_lost
+    scene_registry_and_abi
+    activation_relative_terms_orchestral_and_brickwalled
+    every_scene_fits_capacity_in_possessed_wipe_at_2560x1440_and_390x844
   )
   foreach(t IN LISTS GRWAVE_TEST_NAMES)
     add_test(NAME ${t} COMMAND grwave_tests ${t})
   endforeach()
+  # The whole runner once more, so tests not named above (per-scene files) also gate ctest.
+  add_test(NAME all_core_tests COMMAND grwave_tests)
 endif()

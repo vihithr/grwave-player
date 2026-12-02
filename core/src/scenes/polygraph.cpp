@@ -1,0 +1,401 @@
+// S-04 POLYGRAPH: a ghost lie detector. Four pens scratch a ruled paper strip that scrolls
+// right to left; sudden spectral change is stamped ANOMALY with a frequency readout.
+// Feature -> visual: low / mid / high / onset -> pen 1..4 deflection (deflection = value, 0..1 of
+// the lane); flux spike -> ANOMALY stamp; centroid -> the stamp's and readout's frequency.
+// States: DORMANT a narrow grey strip, neutral stamps; AWAKE accent seeps into the major ruling and
+// the stamps; MANIFEST the strip opens, stamps carry the archetype cap glyph as a seal and the
+// emblem shows as a faint watermark; POSSESSED the chart runs at double speed, pens write in the
+// archetype hot colour with glow, the watermark lights with the spectrum and one ENTITY CONFIRMED
+// stamp slams across the strip.
+#include <cmath>
+#include <cstring>
+
+#include "render/glyph.h"
+#include "render/pixel_font.h"
+#include "render/shapes.h"
+#include "render/theme_slots.h"
+#include "scenes/scene.h"
+
+namespace grwave {
+
+namespace {
+
+constexpr int kPens = 4;
+constexpr int kHist = 1024;            // samples; at kRate this is ~34 s of paper
+constexpr float kRate = 30.0f;         // samples per second
+constexpr float kChartSpeed = 30.0f;   // stage units per second at 1x ("25 MM/S")
+constexpr int kStamps = 16;
+constexpr float kOffScale = 0.97f;
+
+struct Stamp {
+    float dist;   // paper position where it was pressed
+    float hz;
+    float age;
+    int row;
+    int live;
+};
+
+struct State {
+    float val[kHist][kPens];
+    float dist[kHist];
+    int head;          // next write index
+    int count;         // valid samples
+    float acc;         // time accumulated toward the next sample
+    float hold[kPens]; // per-sample peak hold
+    float paper;       // cumulative paper travel, stage units
+    float flux_slow;
+    float since_anomaly;
+    int anomalies;
+    float offscale_t[kPens];   // seconds since the pen last hit its stop
+    Stamp stamp[kStamps];
+    int stamp_next;
+    float speed;       // current chart speed multiplier
+};
+static_assert(sizeof(State) <= kSceneMemBytes, "POLYGRAPH state exceeds scene memory");
+
+const char* const kPenName[kPens] = {"LOW", "MID", "HIGH", "ONSET"};
+
+struct Line {
+    char buf[64];
+    TextBuf t{buf, 63, 0};
+    const char* str() {
+        buf[t.len] = '\0';
+        return buf;
+    }
+};
+
+float snap(float v, float hair) { return maxf(hair, std::floor(v / hair + 0.5f) * hair); }
+
+void freq_text(TextBuf& t, float hz) {
+    if (hz < 1000.0f) {
+        t.append_uint(static_cast<unsigned>(hz + 0.5f), 1);
+        t.append("HZ");
+    } else {
+        t.append_fixed1(hz / 1000.0f);
+        t.append("KHZ");
+    }
+}
+
+float centroid_hz(const Frame& fr, float centroid) {
+    const float lo = fr.band_lo_hz > 0.0f ? fr.band_lo_hz : 30.0f;
+    const float hi = fr.band_hi_hz > lo ? fr.band_hi_hz : 16000.0f;
+    const float pos = (unit(centroid) * static_cast<float>(kBandCount - 1) + 0.5f) / static_cast<float>(kBandCount);
+    return lo * std::pow(hi / lo, pos);
+}
+
+void reset(void* mem) {
+    State* s = static_cast<State*>(mem);
+    std::memset(s, 0, sizeof(State));
+    s->speed = 1.0f;
+    s->since_anomaly = 10.0f;
+    for (float& t : s->offscale_t) t = 10.0f;
+}
+
+void advance(State& s, const Frame& fr, const Features& ft, const forms::Look& k, float dt) {
+    if (!(dt > 0.0f)) return;
+    const float v[kPens] = {unit(ft.low), unit(ft.mid), unit(ft.high), unit(ft.onset)};
+    for (int p = 0; p < kPens; ++p) {
+        s.hold[p] = maxf(s.hold[p], v[p]);
+        s.offscale_t[p] = v[p] >= kOffScale ? 0.0f : s.offscale_t[p] + dt;
+    }
+    const float target = fr.reduced_motion ? 0.35f : 1.0f + 1.0f * k.surge;
+    s.speed += (target - s.speed) * (1.0f - std::exp(-dt / 0.25f));
+    s.paper += kChartSpeed * s.speed * dt;
+    s.acc += dt;
+    const float period = 1.0f / kRate;
+    int guard = 0;
+    while (s.acc >= period && guard++ < 8) {
+        s.acc -= period;
+        for (int p = 0; p < kPens; ++p) s.val[s.head][p] = s.hold[p];
+        s.dist[s.head] = s.paper - s.acc * kChartSpeed * s.speed;
+        s.head = (s.head + 1) % kHist;
+        if (s.count < kHist) ++s.count;
+        for (int p = 0; p < kPens; ++p) s.hold[p] = 0.0f;
+    }
+    if (s.acc > period) s.acc = 0.0f;   // a long stall: drop the backlog
+
+    // ANOMALY: flux jumps well above its own recent level
+    const float flux = unit(ft.flux);
+    s.since_anomaly += dt;
+    if (flux - s.flux_slow > 0.14f && flux > 0.28f && s.since_anomaly > 0.9f) {
+        Stamp& st = s.stamp[s.stamp_next];
+        st.dist = s.paper;
+        st.hz = centroid_hz(fr, ft.centroid);
+        st.age = 0.0f;
+        st.row = s.anomalies % 3;
+        st.live = 1;
+        s.stamp_next = (s.stamp_next + 1) % kStamps;
+        ++s.anomalies;
+        s.since_anomaly = 0.0f;
+    }
+    s.flux_slow += (flux - s.flux_slow) * (1.0f - std::exp(-dt / 1.2f));
+    for (Stamp& st : s.stamp)
+        if (st.live) st.age += dt;
+}
+
+void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
+    State& s = *static_cast<State*>(c.mem);
+    static const Features kNone{};
+    const Features& ft = fr.feat ? *fr.feat : kNone;
+    const forms::Look& k = c.look;
+    const Rect B = c.body;
+    const float u = c.u;
+    if (!(B.w > 8.0f && B.h > 8.0f) || !k.a) return;
+    advance(s, fr, ft, k, c.dt);
+
+    const float hair = k.hair;
+    const float glow = 0.3f * k.r2 + 0.7f * k.surge;
+    const float enter = smooth01(c.cut_t);
+    const float px = snap(1.5f * u, hair);
+    const float lp = snap(1.0f * u, hair);
+
+    // ---- geometry: the strip opens with the state
+    const float open = 0.48f + 0.10f * k.r1 + 0.16f * k.r2 + 0.12f * k.surge;
+    const float ph = B.h * open;
+    const float pen_x = B.x + 0.80f * B.w;
+    const float pivot_x = B.x + 0.905f * B.w;
+    const float x_left = B.x + 0.04f * B.w;
+    const float x0 = pen_x - (pen_x - x_left) * enter;
+    const Rect P{x0, B.y + 0.47f * B.h - 0.5f * ph, B.right() - 0.02f * B.w - x0, ph};
+    const Rect paper{P.x, P.y, pen_x + 0.03f * B.w - P.x, P.h};
+    const float lane_h = P.h / kPens;
+    const float pad = 0.14f * lane_h;
+
+    // paper sheet
+    k.color(dl, kSlotScreen, 1.0f);
+    dl.rect(paper.x, paper.y, paper.w, paper.h);
+    k.color(dl, kSlotInk, 0.045f + 0.02f * k.r2);
+    dl.rect(paper.x, paper.y, paper.w, paper.h);
+
+    // ruling: horizontal quarter lines per lane, vertical lines scrolling with the paper
+    k.color(dl, kSlotGrid, 1.0f);
+    for (int p = 0; p < kPens; ++p) {
+        for (int q = 1; q < 4; ++q) {
+            const float y = P.y + lane_h * static_cast<float>(p) + pad + (lane_h - 2.0f * pad) * static_cast<float>(q) / 4.0f;
+            dl.line(paper.x, y, paper.right(), y, hair);
+        }
+    }
+    const float minor = 8.0f * u;
+    const float off = std::fmod(s.paper * u, 5.0f * minor);
+    const int nv = static_cast<int>(paper.w / minor) + 6;
+    // pass 0 minors (grid), pass 1 majors (neutral), pass 2 majors again in accent while AWAKE+
+    for (int pass = 0; pass < 3; ++pass) {
+        if (pass == 0) k.color(dl, kSlotGrid, 1.0f);
+        else if (pass == 1) k.color(dl, kSlotInkDim, 0.38f * (1.0f - k.r1));
+        else if (k.r1 > 0.01f) k.color(dl, k.acc(kAccent), 0.32f * k.r1);
+        else break;
+        for (int i = 0; i < nv; ++i) {
+            const float x = paper.right() + 5.0f * minor - static_cast<float>(i) * minor - off;
+            if (x <= paper.x || x >= paper.right()) continue;
+            const bool major = (i % 5) == 0;
+            if (major != (pass > 0)) continue;
+            dl.line(x, paper.y, x, paper.bottom(), hair);
+        }
+    }
+    // lane separators and baselines
+    k.color(dl, kSlotInkDim, 0.7f);
+    for (int p = 0; p <= kPens; ++p) {
+        const float y = P.y + lane_h * static_cast<float>(p);
+        dl.line(paper.x, y, paper.right(), y, hair);
+    }
+    k.color(dl, kSlotInkDim, 0.45f);
+    for (int p = 0; p < kPens; ++p) {
+        const float yb = P.y + lane_h * static_cast<float>(p + 1) - pad;
+        dl.line(paper.x, yb, paper.right(), yb, hair);
+    }
+    // writing line
+    k.color(dl, kSlotInkDim, 0.6f);
+    dl.line(pen_x, paper.y, pen_x, paper.bottom(), hair);
+
+    // ---- MANIFEST+: emblem watermark (field layer, alpha <= 0.22), lit by the spectrum in POSSESSED
+    if (k.r2 > 0.01f && k.a->emblem.matrix) {
+        const float gs = minf(P.h * 0.9f, (pen_x - paper.x) * 0.5f);
+        const Rect gb{paper.x + 0.5f * (pen_x - paper.x) - 0.5f * gs, P.cy() - 0.5f * gs, gs, gs};
+        const float wa = minf(0.22f, 0.08f * k.r2 + 0.14f * k.surge) * k.alpha;
+        glyph::matrix(dl, k.a->emblem, gb, fr.bands, kBandCount, k.surge, 0.7f, k.acc(kAccentField), wa,
+                      k.acc(kAccentField), 0.35f * wa);
+    }
+
+    // ---- stamps
+    for (int i = 0; i < kStamps; ++i) {
+        Stamp& st = s.stamp[i];
+        if (!st.live) continue;
+        Line l2;
+        freq_text(l2.t, st.hz);
+        const char* t1 = "ANOMALY";
+        const float sw = pixel_font::width(t1, px) + 10.0f * u;
+        const bool seal = k.r2 > 0.01f;
+        const float gsz = 7.0f * px * 2.0f + 4.0f * u;
+        const float w = sw + (seal ? gsz + 3.0f * u : 0.0f);
+        const float h = 7.0f * px * 2.0f + 9.0f * u;
+        const float xc = pen_x - (s.paper - st.dist) * u - 0.5f * w - 6.0f * u;
+        if (xc + w < paper.x) { st.live = 0; continue; }
+        if (xc < paper.x + 2.0f * u) continue;   // fully on the paper or not at all
+        const float y = P.y + pad * 0.5f + static_cast<float>(st.row) * (P.h - h - pad) * 0.5f;
+        const float press = fr.reduced_motion ? 1.0f : smooth01(st.age / 0.12f);
+        const float a = (0.35f + 0.65f * press);
+        const Rect r{xc, y, w, h};
+        const int ink = k.r1 > 0.01f ? k.acc(kAccent) : kSlotInk;
+        const float ia = k.r1 > 0.01f ? 0.45f + 0.35f * k.r1 : 0.6f;
+        k.color(dl, kSlotScreen, 0.6f * a);
+        shapes::chamfer_fill(dl, r, 3.0f * u, shapes::kTL | shapes::kBR);
+        if (press < 1.0f) dl.set_glow(glow * (1.0f - press));
+        k.color(dl, ink, ia * a);
+        shapes::chamfer_stroke(dl, r, 3.0f * u, maxf(hair, 1.0f * u), shapes::kTL | shapes::kBR);
+        shapes::chamfer_stroke(dl, r.inset(2.0f * u, 2.0f * u), 2.0f * u, hair, shapes::kTL | shapes::kBR);
+        float tx = r.x + 3.0f * u + 1.5f * u;
+        if (seal) {
+            const glyph::Xform xf{r.x + 3.0f * u, r.cy() - 0.5f * gsz + 0.5f * u, gsz - 2.0f * u, 0};
+            k.color(dl, k.acc(kAccentHot), 0.95f * k.r2 * a);
+            glyph::stroke(dl, k.a->cap, xf, maxf(hair, 0.9f * u));
+            tx += gsz + 1.0f * u;
+        }
+        dl.set_glow(0.0f);
+        k.color(dl, ink, minf(1.0f, ia + 0.2f) * a);
+        pixel_font::draw(dl, tx, r.y + 3.5f * u, px, t1, kAlignLeft, 1.0f, fr.text_sink);
+        pixel_font::draw(dl, tx, r.y + 5.5f * u + 7.0f * px, px, l2.str(), kAlignLeft, 1.0f, fr.text_sink);
+    }
+
+    // ---- POSSESSED: ENTITY CONFIRMED across the strip
+    if (k.surge > 0.03f) {
+        const float big = snap(3.0f * u, hair);
+        const char* msg = "ENTITY CONFIRMED";
+        const float tw = pixel_font::width(msg, big);
+        const float gsz = 7.0f * big * 1.6f;
+        const float w = tw + gsz + 20.0f * u;
+        const float h = 7.0f * big + 16.0f * u;
+        const float cxm = paper.x + 0.5f * (pen_x - paper.x);
+        const float scale = fr.reduced_motion ? 1.0f : 1.0f + 0.25f * (1.0f - smooth01(k.surge * 2.5f));
+        const Rect r{cxm - 0.5f * w * scale, P.cy() - 0.5f * h * scale, w * scale, h * scale};
+        k.color(dl, kSlotScreen, 0.6f * k.surge);
+        shapes::chamfer_fill(dl, r, 5.0f * u, shapes::kAll);
+        dl.set_glow(glow);
+        k.color(dl, k.acc(kAccentHot), k.surge);
+        shapes::chamfer_stroke(dl, r, 5.0f * u, maxf(hair, 2.0f * u), shapes::kAll);
+        shapes::chamfer_stroke(dl, r.inset(4.0f * u, 4.0f * u), 3.0f * u, hair, shapes::kAll);
+        const glyph::Xform xf{r.x + 8.0f * u * scale, r.cy() - 0.5f * gsz, gsz, 0};
+        glyph::stroke(dl, k.a->cap, xf, maxf(hair, 1.4f * u));
+        pixel_font::draw(dl, xf.x + gsz + 6.0f * u, r.cy() - 3.5f * big, big, msg, kAlignLeft, 1.0f, fr.text_sink);
+        dl.set_glow(0.0f);
+    }
+
+    // ---- traces
+    const float vals_live[kPens] = {unit(ft.low), unit(ft.mid), unit(ft.high), unit(ft.onset)};
+    float xy[2 * (kHist + 2)];
+    const float lw = maxf(hair, 1.0f * u);
+    const float ink_hot = k.surge;
+    for (int p = 0; p < kPens; ++p) {
+        const float yb = P.y + lane_h * static_cast<float>(p + 1) - pad;
+        const float span = lane_h - 2.0f * pad;
+        int n = 0;
+        xy[0] = pen_x;
+        xy[1] = yb - vals_live[p] * span;
+        n = 1;
+        for (int i = 0; i < s.count; ++i) {
+            const int idx = (s.head - 1 - i + kHist) % kHist;
+            const float x = pen_x - (s.paper - s.dist[idx]) * u;
+            if (x < paper.x) {
+                // close the line exactly at the paper edge
+                if (n > 0) {
+                    const float xp = xy[2 * (n - 1)], yp = xy[2 * (n - 1) + 1];
+                    const float yv = yb - unit(s.val[idx][p]) * span;
+                    const float t = (xp - paper.x) / maxf(xp - x, 1e-3f);
+                    xy[2 * n] = paper.x;
+                    xy[2 * n + 1] = yp + (yv - yp) * t;
+                    ++n;
+                }
+                break;
+            }
+            xy[2 * n] = x;
+            xy[2 * n + 1] = yb - unit(s.val[idx][p]) * span;
+            ++n;
+        }
+        if (n < 2) continue;
+        k.color(dl, kSlotInk, 0.88f * (1.0f - ink_hot));
+        dl.polyline(lw, n, xy);
+        if (ink_hot > 0.01f) {
+            dl.set_glow(glow);
+            k.color(dl, k.acc(kAccentHot), ink_hot);
+            dl.polyline(lw, n, xy);
+            dl.set_glow(0.0f);
+        }
+    }
+
+    // ---- pen carriage: arms, pivots, counterweights, labels
+    for (int p = 0; p < kPens; ++p) {
+        const float yb = P.y + lane_h * static_cast<float>(p + 1) - pad;
+        const float span = lane_h - 2.0f * pad;
+        const float v = vals_live[p];
+        const float ty = yb - v * span;
+        const float py = P.y + lane_h * (static_cast<float>(p) + 0.5f);
+        const bool off_scale = s.offscale_t[p] < 0.4f;
+        // arm
+        k.color(dl, kSlotInk, 0.9f);
+        dl.line(pivot_x, py, pen_x, ty, maxf(hair, 1.0f * u));
+        const float dx = pivot_x - pen_x, dy = py - ty;
+        const float len = maxf(std::sqrt(dx * dx + dy * dy), 1.0f);
+        const float cw = 14.0f * u;
+        dl.line(pivot_x, py, pivot_x + dx / len * cw, py + dy / len * cw, maxf(hair, 3.0f * u));
+        // stylus
+        const float sz = 3.0f * u;
+        const float tri[6] = {pen_x, ty, pen_x + 2.0f * sz, ty - sz, pen_x + 2.0f * sz, ty + sz};
+        if (off_scale) {
+            dl.set_glow(glow);
+            k.color(dl, k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotWarn, 1.0f);
+        }
+        dl.polygon(3, tri);
+        dl.set_glow(0.0f);
+        // pivot
+        k.color(dl, kSlotInkDim, 0.9f);
+        dl.arc(pivot_x, py, 5.0f * u, 0.0f, kTau, hair);
+        k.color(dl, kSlotInk, 1.0f);
+        dl.rect(pivot_x - 1.5f * u, py - 1.5f * u, 3.0f * u, 3.0f * u);
+        // stops at the lane limits
+        k.color(dl, kSlotInkDim, 0.8f);
+        dl.line(pen_x + 6.0f * u, yb - span, pen_x + 12.0f * u, yb - span, hair);
+        dl.line(pen_x + 6.0f * u, yb, pen_x + 12.0f * u, yb, hair);
+        // label + value
+        Line nl;
+        nl.t.append_uint(static_cast<unsigned>(p + 1), 1);
+        nl.t.append(" ");
+        nl.t.append(kPenName[p]);
+        const float lx = B.right() - 4.0f * u;
+        k.color(dl, off_scale ? (k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotWarn) : kSlotHudDim, 1.0f);
+        pixel_font::draw(dl, lx, py - 7.0f * lp - 9.0f * u, lp, nl.str(), kAlignRight, 1.0f, fr.text_sink);
+        Line vl;
+        vl.t.append_fixed2(v);
+        k.color(dl, kSlotHudDim, 1.0f);
+        pixel_font::draw(dl, lx, py + 9.0f * u, lp, vl.str(), kAlignRight, 1.0f, fr.text_sink);
+    }
+
+    // ---- readouts
+    const float ry = B.bottom() - 7.0f * px - 6.0f * u;
+    int pen_off = -1;
+    for (int p = 0; p < kPens; ++p)
+        if (s.offscale_t[p] < 0.4f) { pen_off = p; break; }
+    Line l;
+    if (pen_off >= 0) {
+        l.t.append("PEN ");
+        l.t.append_uint(static_cast<unsigned>(pen_off + 1), 1);
+        l.t.append(" OFF-SCALE");
+    } else {
+        l.t.append("PENS NOMINAL");
+    }
+    l.t.append("  ANOMALIES ");
+    l.t.append_uint(static_cast<unsigned>(s.anomalies % 100), 2);
+    k.color(dl, kSlotHud, 1.0f);
+    pixel_font::draw(dl, B.x + 8.0f * u, ry, px, l.str(), kAlignLeft, 1.0f, fr.text_sink);
+    Line r;
+    r.t.append("CHART ");
+    r.t.append_uint(static_cast<unsigned>(25.0f * s.speed + 0.5f), 2);
+    r.t.append(" MM/S  CENTROID ");
+    freq_text(r.t, centroid_hz(fr, ft.centroid));
+    k.color(dl, kSlotHudDim, 1.0f);
+    pixel_font::draw(dl, B.right() - 8.0f * u, ry, px, r.str(), kAlignRight, 1.0f, fr.text_sink);
+}
+
+}  // namespace
+
+const Scene kScenePolygraph = {"S-04", "POLYGRAPH", "PEN", &reset, &build};
+
+}  // namespace grwave

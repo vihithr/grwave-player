@@ -1,5 +1,6 @@
-// Control deck: transport keys, fader, tape counter / seek, playlist rack,
-// file picker, drag & drop, messages and the keyboard map (R4.3).
+// Control rail: transport keys, fader, time / seek, playlist drawer contents,
+// file picker, drag & drop, messages and the transport keyboard map (R4.3).
+// Rail fade and the drawer itself live in rail.js; scenes in scene-picker.js.
 
 import { formatTime } from './format.js';
 
@@ -178,7 +179,7 @@ export class Controls {
     switch (e.key.length === 1 ? e.key.toLowerCase() : '') {
       case 'n': e.preventDefault(); p.next(); break;
       case 'p': e.preventDefault(); p.prev(); break;
-      case 's': e.preventDefault(); p.stop(); break;
+      case 'x': e.preventDefault(); p.stop(); break; // S is next scene (scene-picker.js)
       case 'm': e.preventDefault(); p.toggleMute(); break;
       default:
     }
@@ -312,6 +313,7 @@ export class Controls {
     const remove = () => el.remove();
     el.addEventListener('click', remove);
     this.messages.append(el);
+    if (this.onMessageShown) this.onMessageShown();
     while (this.messages.children.length > MAX_MESSAGES) this.messages.firstElementChild.remove();
     doc.defaultView.setTimeout(remove, MESSAGE_TTL_MS);
   }

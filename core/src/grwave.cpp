@@ -4,8 +4,10 @@
 #include <new>
 
 #include "context.h"
-#include "layouts/telemetry.h"
 #include "layouts/frame.h"
+#include "layouts/stage.h"
+#include "render/theme_slots.h"
+#include "scenes/scene.h"
 
 using namespace grwave;
 
@@ -34,7 +36,112 @@ grwave_ctx::grwave_ctx(int sr, int n)
     ballistics.reset();
     scope.reset();
     afterimage.reset();
+    feat.band = ballistics.bands();
+    features.reset(feat);
+    reset_scene();
 }
+
+namespace {
+
+forms::Look make_look(const Archetype& a, const ActivationOut& act, const Frame& f, const stage::Geo& g) {
+    forms::Look k;
+    k.a = &a;
+    k.r1 = unit(act.reveal_awake);
+    k.r2 = unit(act.reveal_manifest);
+    k.surge = unit(act.surge);
+    k.flash = unit(act.flash);
+    k.state = act.state < 0 ? 0 : (act.state > 3 ? 3 : act.state);
+    k.time = f.time_s;
+    k.hair = g.hair;
+    k.s = clampf(g.u * 0.96f, 0.3f, 4.0f);
+    k.reduced = f.reduced_motion;
+    return k;
+}
+
+// The whole canvas: letterbox + stage, the active scene in the body (slice wipe between archetypes),
+// the surge flash, boot / lost overlays and the HUD strips.
+void build_stage(grwave_ctx* ctx, const Frame& f, float dt) {
+    DrawList& dl = ctx->drawlist;
+    const stage::Geo g = stage::fit(Rect{0.0f, 0.0f, ctx->view_w, ctx->view_h}, ctx->dpr);
+    if (!g.valid) {
+        dl.clear(kSlotBg);
+        return;
+    }
+    const ActivationOut& act = ctx->activation.out();
+    const StageOut& stg = ctx->contest.out();
+    const ShowOut& sh = ctx->show.out();
+    const Scene& scene = scene_at(sh.scene);
+    forms::Look cur = make_look(archetype(stg.archetype), act, f, g);
+    forms::Look old = cur;
+    old.a = &archetype(stg.prev);
+
+    const Rect body = stage::body(g, sh.open, sh.bleed);
+    stage::backdrop(dl, g, f, sh, body, cur);
+    // Flat by default: no glow in DORMANT, a little in AWAKE / MANIFEST, full only in POSSESSED.
+    dl.set_glow_scale(0.15f * cur.r1 + 0.35f * cur.r2 + 0.5f * cur.surge);
+
+    if (!stage::replaces_scene(sh) && scene.build) {
+        SceneCtx sc{body, g.u, dt, cur, sh.cut_t, ctx->scene_mem(), body};
+        const bool wiping = stg.transition_t < 1.0f && stg.prev != stg.archetype;
+        const float t = clamp01(stg.transition_t);
+        if (wiping && f.reduced_motion) {   // crossfade, no motion
+            SceneCtx so = sc;
+            so.dt = 0.0f;
+            so.look = old;
+            so.look.alpha = 1.0f - t;
+            sc.look.alpha = t;
+            dl.clip_rect(body.x, body.y, body.w, body.h);
+            scene.build(dl, f, so);
+            scene.build(dl, f, sc);
+            dl.clip_reset();
+        } else if (wiping) {   // slice wipe: old archetype above the scan line, new below
+            const float scan_y = g.snap(body.y + (1.0f - t) * body.h);
+            SceneCtx so = sc;
+            so.dt = 0.0f;
+            so.look = old;
+            so.clip = Rect{body.x, body.y, body.w, scan_y - body.y};
+            sc.clip = Rect{body.x, scan_y, body.w, body.bottom() - scan_y};
+            if (so.clip.h > 0.5f) {
+                dl.clip_rect(so.clip.x, so.clip.y, so.clip.w, so.clip.h);
+                scene.build(dl, f, so);
+                dl.clip_reset();
+            }
+            if (sc.clip.h > 0.5f) {
+                dl.clip_rect(sc.clip.x, sc.clip.y, sc.clip.w, sc.clip.h);
+                scene.build(dl, f, sc);
+                dl.clip_reset();
+            }
+            // one-row static band on the scan line
+            const float row = maxf(g.hair * 2.0f, g.snap(2.0f * g.u));
+            dl.set_glow(0.0f);
+            dl.set_color(kSlotInk, 0.55f);
+            dl.rect(body.x, scan_y - row * 0.5f, body.w, row);
+            float xy[2 * 96];
+            const unsigned seed = static_cast<unsigned>(f.time_s * 60.0f);
+            for (int i = 0; i < 96; ++i) {
+                xy[2 * i] = body.x + hash01(seed * 131u + static_cast<unsigned>(i) * 17u) * body.w;
+                xy[2 * i + 1] = scan_y + (hash01(seed * 733u + static_cast<unsigned>(i) * 29u) - 0.5f) * row * 4.0f;
+            }
+            dl.set_color(kSlotInkDim, 0.7f);
+            dl.dots(row, 96, xy);
+        } else {
+            dl.clip_rect(body.x, body.y, body.w, body.h);
+            scene.build(dl, f, sc);
+            dl.clip_reset();
+        }
+        dl.set_glow(0.0f);
+    }
+
+    // one controlled flash at the surge rise (rate limited by the activation module)
+    if (cur.flash > 0.01f && !f.reduced_motion) {
+        dl.set_color(kSlotFlash, 0.12f * cur.flash);
+        dl.rect(g.st.x, g.st.y, g.st.w, g.st.h);
+    }
+    stage::overlay(dl, g, f, sh, scene, body, cur);
+    stage::hud(dl, g, f, sh, scene, cur);
+}
+
+}  // namespace
 
 extern "C" {
 
@@ -75,6 +182,8 @@ void grwave_set_param(grwave_ctx* ctx, int id, float v) {
         case kParamTime: ctx->time_s = v; break;
         case kParamContestMode: ctx->contest.set_mode(v != 0.0f); break;
         case kParamContestPeriod: ctx->contest.set_period(v); break;
+        case kParamShowMode: ctx->show.set_show(v != 0.0f); ctx->publish_outputs(); break;
+        case kParamShowMinScene: p.show.min_scene_s = v < 4.0f ? 4.0f : (v > 600.0f ? 600.0f : v); break;
         default: break;
     }
 }
@@ -105,6 +214,9 @@ void grwave_reset(grwave_ctx* ctx) {
     ctx->raw = RawLevels{};
     ctx->activation.reset();
     ctx->contest.reset();
+    ctx->features.reset(ctx->feat);
+    ctx->show.reset_track(ctx->show.is_natural_end(ctx->position_s, ctx->duration_s), ctx->duration_s);
+    ctx->reset_scene();
     ctx->publish_outputs();
 }
 
@@ -132,10 +244,13 @@ void grwave_frame(grwave_ctx* ctx, float dt, int state) {
 
     const float* lv = ctx->ballistics.levels();
     const bool playing = state == 1;
+    ctx->features.step(ctx->ballistics.bands(), lv, l, r, ctx->window, ctx->analyzer.edges_hz(), dt, playing, ctx->feat);
     if (state == 0) ctx->activation.reset();   // stopped: snap to DORMANT, clear every envelope
     else ctx->activation.step(ctx->ballistics.bands(), lv, dt, playing, p.reduced_motion, p.act);
     const ActivationOut& ao = ctx->activation.out();
     ctx->contest.step(dt, ao.onset, ao.energy, playing, p.reduced_motion, p.contest);
+    if (ctx->show.step(dt, state, ctx->feat, ao, ctx->contest.out(), scene_count(), p.reduced_motion, p.show))
+        ctx->reset_scene();
     ctx->publish_outputs();
     const float signal_unit = db_to_unit(p.signal_lamp_db, p.level_db_floor);
 
@@ -166,10 +281,11 @@ void grwave_frame(grwave_ctx* ctx, float dt, int state) {
     f.stage = &ctx->contest.out();
     f.contest_period_s = ctx->contest.period();
     f.text_sink = ctx->text_sink;
+    f.feat = &ctx->feat;
 
     DrawList& dl = ctx->drawlist;
     dl.begin();
-    telemetry::build(dl, f, Rect{0.0f, 0.0f, ctx->view_w, ctx->view_h});
+    build_stage(ctx, f, dt);
     dl.end();
 }
 
@@ -183,5 +299,28 @@ const float* grwave_band_peaks(grwave_ctx* ctx) { return ctx ? ctx->ballistics.p
 const float* grwave_levels(grwave_ctx* ctx) { return ctx ? ctx->ballistics.levels() : nullptr; }
 const float* grwave_activation(grwave_ctx* ctx) { return ctx ? ctx->act_abi : nullptr; }
 const float* grwave_stage(grwave_ctx* ctx) { return ctx ? ctx->stage_abi : nullptr; }
+
+void grwave_set_scene(grwave_ctx* ctx, int scene_index) {
+    if (!ctx) return;
+    if (ctx->show.set_scene(scene_index, scene_count())) ctx->reset_scene();
+    ctx->publish_outputs();
+}
+
+int grwave_scene_count(grwave_ctx* ctx) {
+    (void)ctx;
+    return scene_count();
+}
+
+const char* grwave_scene_name(grwave_ctx* ctx, int scene_index) {
+    (void)ctx;
+    return scene_index >= 0 && scene_index < scene_count() ? scene_at(scene_index).name : nullptr;
+}
+
+const char* grwave_scene_code(grwave_ctx* ctx, int scene_index) {
+    (void)ctx;
+    return scene_index >= 0 && scene_index < scene_count() ? scene_at(scene_index).code : nullptr;
+}
+
+const float* grwave_show_state(grwave_ctx* ctx) { return ctx ? ctx->show_abi : nullptr; }
 
 }  // extern "C"

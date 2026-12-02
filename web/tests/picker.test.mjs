@@ -1,7 +1,10 @@
-// Node test: ArchetypePicker against a minimal fake DOM and a fake ABI v2 core.
+// Node test: ArchetypePicker, ScenePicker and the control Rail against a minimal fake DOM
+// and fake cores.
 // Run: node web/tests/picker.test.mjs
 import assert from 'node:assert/strict';
 import { ArchetypePicker } from '../src/ui/archetype-picker.js';
+import { ScenePicker, PARAM_SHOW_MODE } from '../src/ui/scene-picker.js';
+import { Rail, IDLE_MS } from '../src/ui/rail.js';
 
 // -- fake DOM -------------------------------------------------------------
 function makeEl(name) {
@@ -151,6 +154,139 @@ assert.equal(chassis.dataset.archetype, 'C-01');
   t += 1000; p.update(t);
   assert.equal(chassis.dataset.archetype, 'C-04', 'local selection is not overwritten by idle stage()');
   assert.equal(chassis.dataset.state, 'DORMANT');
+}
+
+// -- ScenePicker -------------------------------------------------------------------
+{
+  const make = (id) => Object.assign(makeEl(id), {
+    hidden: true, value: '', options: [],
+    append(o) { this.options.push(o); },
+  });
+  const sEls = { chassis: makeEl('chassis'), 'scene-group': make('g'), 'scene-select': make('sel'), 'btn-show': make('show') };
+  const sDoc = {
+    getElementById: (id) => sEls[id],
+    createElement: () => ({ value: '', textContent: '' }),
+    addEventListener(type, fn) { (this._l ||= {})[type] = fn; },
+    key(k, extra = {}) { let pv = false; this._l.keydown({ key: k, target: { tagName: 'BODY' }, preventDefault() { pv = true; }, ...extra }); return pv; },
+  };
+  // no scene ABI: the group and SHOW stay hidden and keys pass through
+  const bare = new ScenePicker({ ...sDoc, addEventListener() {} }, {});
+  assert.equal(bare.count, 0);
+  assert.equal(sEls['scene-group'].hidden, true);
+  assert.equal(sEls['btn-show'].hidden, true);
+
+  const sc = {
+    cur: 0, showOn: false, calls: [],
+    sceneCount: () => 3, sceneName: (i) => ['TELEMETRY', 'CANDLE CIRCLE', 'GATE'][i],
+    setScene(i) { this.calls.push(['scene', i]); this.cur = i; },
+    scene() { return this.cur; },
+    setShow(on) { this.calls.push(['show', on]); this.showOn = on; },
+    show() { return this.showOn; },
+  };
+  let st = 0;
+  const sp = new ScenePicker(sDoc, sc, { now: () => st });
+  assert.equal(sEls['scene-group'].hidden, false);
+  assert.equal(sEls['btn-show'].hidden, false);
+  assert.deepEqual(sEls['scene-select'].options.map((o) => o.textContent), ['TELEMETRY', 'CANDLE CIRCLE', 'GATE']);
+  // S cycles scenes and wraps
+  assert.equal(sDoc.key('s'), true);
+  assert.deepEqual(sc.calls.at(-1), ['scene', 1]);
+  assert.equal(sEls['scene-select'].value, '1');
+  sDoc.key('S'); sDoc.key('s');
+  assert.deepEqual(sc.calls.at(-1), ['scene', 0]);
+  // Show Mode: the select follows the core's cuts
+  sEls['btn-show'].emit('click');
+  assert.deepEqual(sc.calls.at(-1), ['show', true]);
+  assert.equal(sEls['btn-show'].attrs['aria-pressed'], 'true');
+  sc.cur = 2; st += 500; sp.update(st);
+  assert.equal(sEls['scene-select'].value, '2');
+  assert.equal(sEls.chassis.dataset.scene, '2');
+  // a manual pick leaves Show Mode
+  sEls['scene-select'].value = '1'; sEls['scene-select'].emit('change');
+  assert.deepEqual(sc.calls.slice(-2), [['show', false], ['scene', 1]]);
+  assert.equal(sEls['btn-show'].attrs['aria-pressed'], 'false');
+  // modified keys are ignored
+  assert.equal(sDoc.key('s', { ctrlKey: true }), false);
+
+  // ABI v3 shape: showState() view + setParam(9) for Show Mode, sceneCode() in the label
+  for (const k of ['scene-select', 'btn-show']) { sEls[k].options = []; sEls[k].hidden = true; sEls[k].listeners = {}; }
+  const ss = new Float32Array(8);
+  const params = [];
+  const v3 = {
+    sceneCount: () => 2, sceneName: (i) => ['TELEMETRY', 'GATE'][i], sceneCode: (i) => `S-0${i + 1}`,
+    setScene(i) { ss[0] = i; }, showState: () => ss, setParam(id, v) { params.push([id, v]); },
+  };
+  const p3 = new ScenePicker(sDoc, v3, { now: () => st });
+  assert.equal(sEls['scene-select'].options[1].textContent, 'S-02 GATE');
+  sEls['btn-show'].emit('click');
+  assert.deepEqual(params.at(-1), [PARAM_SHOW_MODE, 1]);
+  ss[0] = 1; ss[3] = 1; st += 500; p3.update(st);
+  assert.equal(p3.scene, 1);
+  ss[3] = 0; st += 16; p3.update(st);
+  assert.equal(sEls['btn-show'].attrs['aria-pressed'], 'false', 'Show Mode turned off by the core is mirrored');
+}
+
+// -- Rail: idle fade and drawer ---------------------------------------------------------
+{
+  let rt = 0;
+  const win = { addEventListener(type, fn) { (this._l ||= {})[type] = fn; } };
+  const node = (id) => Object.assign(makeEl(id), { hidden: false, focus() { rDoc.activeElement = this; }, contains: () => false });
+  const rEls = {
+    chassis: makeEl('chassis'), rail: node('rail'), stage: node('stage'), drawer: node('drawer'),
+    'btn-list': node('list'), 'btn-drawer-close': node('close'), messages: Object.assign(node('msgs'), { childElementCount: 0 }),
+  };
+  rEls.drawer.hidden = true;
+  const railKids = new Set([rEls['btn-list']]);
+  rEls.rail.contains = (n) => railKids.has(n);
+  rEls.drawer.contains = (n) => n === rEls['btn-drawer-close'];
+  rEls.drawer.querySelector = () => null;
+  const rDoc = {
+    defaultView: win, body: { tagName: 'BODY' }, activeElement: null,
+    getElementById: (id) => rEls[id],
+    addEventListener(type, fn) { (this._l ||= {})[type] = fn; },
+    key(k) { let pv = false; this._l.keydown({ key: k, target: { tagName: 'BODY' }, preventDefault() { pv = true; } }); return pv; },
+  };
+  rDoc.activeElement = rDoc.body;
+  const rail = new Rail(rDoc, { now: () => rt });
+  const C = rEls.chassis;
+
+  rt = IDLE_MS - 1; rail.update(rt);
+  assert.equal(rail.idle, false, 'not idle before the timeout');
+  rt = IDLE_MS; rail.update(rt);
+  assert.equal(C.dataset.idle, 'true', 'fades after IDLE_MS');
+  win._l.pointermove({}); 
+  assert.equal(C.dataset.idle, 'false', 'any pointer activity wakes it');
+
+  // keyboard focus inside the rail pins it; pointer focus does not
+  rEls['btn-list'].focus();
+  rDoc.key('Tab');
+  rt += IDLE_MS * 3; rail.update(rt);
+  assert.equal(rail.idle, false, 'keyboard focus in the rail never fades');
+  win._l.pointerdown({});
+  rt += IDLE_MS; rail.update(rt);
+  assert.equal(rail.idle, true, 'focus left by a click does not pin the rail');
+
+  // L opens the drawer, which pins the rail; Esc closes it and returns focus to LIST
+  assert.equal(rDoc.key('l'), true);
+  assert.equal(rEls.drawer.hidden, false);
+  assert.equal(C.dataset.drawer, 'open');
+  assert.equal(rEls['btn-list'].attrs['aria-expanded'], 'true');
+  assert.equal(rDoc.activeElement, rEls['btn-drawer-close'], 'focus moves into the drawer');
+  rt += IDLE_MS * 4; rail.update(rt);
+  assert.equal(rail.idle, false, 'never fades with the drawer open');
+  assert.equal(rDoc.key('Escape'), true);
+  assert.equal(rEls.drawer.hidden, true);
+  assert.equal(rDoc.activeElement, rEls['btn-list']);
+  assert.equal(rDoc.key('Escape'), false, 'Esc with the drawer closed is not consumed');
+  // a press on the stage closes an open drawer
+  rDoc.key('L');
+  rEls.stage.emit('pointerdown');
+  assert.equal(rEls.drawer.hidden, true);
+  // a visible message pins the rail
+  win._l.pointerdown({});
+  rEls.messages.childElementCount = 1;
+  rt += IDLE_MS * 2; rail.update(rt);
+  assert.equal(rail.idle, false);
 }
 
 console.log('picker.test: OK');

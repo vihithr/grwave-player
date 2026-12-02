@@ -1,6 +1,8 @@
-// C-03 TALISMAN glyphs: Chinese folk ghost lore. Emblem = a hanging paper talisman strip carrying an INVENTED
-// stroke grammar (wedges, hooked bars, dashes, square spirals) plus a square seal; no real characters, text,
-// temple or deity names are drawn. Cap = square seal stamp; corner = square-spiral key fret bracket.
+// C-03 TALISMAN glyphs: Chinese folk ghost lore. Emblem = a hanging paper talisman strip on a cord, with a
+// swallowtail cut, carrying marks in an INVENTED grammar that is not any script: a dot triad, a chamfered
+// spiral, a stepped lightning stroke between two tick ladders, and a round seal with a diamond core.
+// No real characters (Latin, CJK or other), text, temple or deity names are drawn.
+// Cap = square seal stamp; corner = square-spiral key fret bracket.
 // Original work authored for this repo as 32x32 vector strokes + 24x24 dot matrix; no third-party art.
 #include "costumes/glyphs.h"
 
@@ -9,44 +11,52 @@ namespace glyphs {
 
 namespace {
 
-// Emblem strokes (full shape).
+// Emblem strokes (full shape). Drawn in this order by trace(): strip, binding, then marks top to bottom.
 const int8_t kEmblemStrokes[] = {
-    9, 10,1, 22,1, 24,3, 24,29, 22,31, 10,31, 8,29, 8,3, 10,1,  // hanging paper strip, chamfered
-    5, 12,9, 14,5, 16,9, 18,5, 20,9,  // invented glyph A: peak wave
-    7, 20,16, 20,11, 12,11, 12,16, 17,16, 17,14, 15,14,  // invented glyph B: square spiral
-    2, 16,18, 16,22,  // invented glyph C: spine
-    3, 16,18, 21,18, 21,21,  // invented glyph C: right hook
-    3, 16,21, 12,21, 12,19,  // invented glyph C: left hook
-    2, 18,21, 20,23,  // invented glyph C: slash
-    5, 12,24, 20,24, 20,29, 12,29, 12,24,  // seal stamp, square
+    6, 10,3, 22,3, 22,31, 16,29, 10,31, 10,3,  // hanging paper strip with a swallowtail cut
+    2, 7,2, 25,2,  // binding bar
+    2, 16,0, 16,2,  // hanging cord
+    2, 13,5, 13,6,  // dot triad
+    2, 19,5, 19,6,
+    2, 16,7, 16,8,
+    11, 13,15, 13,11, 14,10, 18,10, 19,11, 19,15, 18,16, 15,16, 15,12, 17,12, 17,14,  // chamfered spiral
+    4, 18,17, 15,19, 18,19, 14,22,  // stepped lightning stroke
+    2, 11,17, 12,17,  // left tick ladder
+    2, 11,19, 12,19,
+    2, 11,21, 12,21,
+    2, 20,18, 21,18,  // right tick ladder, offset half a step
+    2, 20,20, 21,20,
+    9, 15,23, 17,23, 19,25, 19,26, 17,28, 15,28, 13,26, 13,25, 15,23,  // round seal
+    2, 16,25, 16,26,  // seal core dot
     0};
 
-// Emblem dot matrix (24 x 24, bit 23 = leftmost column): lit = body, dark = carved detail.
+// Emblem dot matrix (24 x 24, bit 23 = leftmost column): lit = paper, dark = carved mark.
+// Cord and binding bar on top, a 10-cell strip, swallowtail on the last row.
 const uint32_t kEmblemMatrix[kGlyphMatrixRows] = {
-    0b000000000000000000000000,  // r00
-    0b000000011111111110000000,  // r01
-    0b000000111111111111000000,  // r02
-    0b000000111101101111000000,  // r03
-    0b000000111101101111000000,  // r04
-    0b000000111010010111000000,  // r05
-    0b000000111010010111000000,  // r06
-    0b000000111111111111000000,  // r07
-    0b000000111000000111000000,  // r08
-    0b000000111111111111000000,  // r09
-    0b000000111110011111000000,  // r10
-    0b000000111011011111000000,  // r11
-    0b000000111111111111000000,  // r12
-    0b000000111111000011000000,  // r13
-    0b000000111111111011000000,  // r14
-    0b000000111000111011000000,  // r15
-    0b000000111111111111000000,  // r16
-    0b000000111111111111000000,  // r17
-    0b000000111000000111000000,  // r18
-    0b000000111011010111000000,  // r19
-    0b000000111011110111000000,  // r20
-    0b000000111000000111000000,  // r21
+    0b000000000001100000000000,  // r00 cord
+    0b000001111111111111100000,  // r01 binding bar
+    0b000000011111111110000000,  // r02
+    0b000000011011110110000000,  // r03 dot triad
+    0b000000011110011110000000,  // r04
+    0b000000011111111110000000,  // r05
+    0b000000011000000110000000,  // r06 spiral
+    0b000000011111110110000000,  // r07
+    0b000000011000010110000000,  // r08
+    0b000000011011010110000000,  // r09
+    0b000000011011110110000000,  // r10
+    0b000000011000000110000000,  // r11
+    0b000000011111111110000000,  // r12
+    0b000000011111100110000000,  // r13 lightning
+    0b000000011111001110000000,  // r14
+    0b000000011000011110000000,  // r15
+    0b000000011011111110000000,  // r16
+    0b000000011111111110000000,  // r17
+    0b000000011101101110000000,  // r18 seal ring
+    0b000000011011110110000000,  // r19
+    0b000000011011110110000000,  // r20
+    0b000000011101101110000000,  // r21
     0b000000011111111110000000,  // r22
-    0b000000000000000000000000,  // r23
+    0b000000011000000110000000,  // r23 swallowtail
 };
 
 // Cap: peak glyph (strokes only, not mirrored).

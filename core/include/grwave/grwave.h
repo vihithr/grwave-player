@@ -8,7 +8,7 @@
 #ifndef GRWAVE_GRWAVE_H
 #define GRWAVE_GRWAVE_H
 
-#define GRWAVE_ABI_VERSION      2
+#define GRWAVE_ABI_VERSION      3
 #define GRWAVE_DRAWLIST_VERSION 0x00010001   /* major << 16 | minor */
 #define GRWAVE_BAND_COUNT       43
 #define GRWAVE_ARCHETYPE_COUNT  4
@@ -28,7 +28,8 @@ float*      grwave_input_buffer(grwave_ctx*, int channel);
 void        grwave_set_viewport(grwave_ctx*, float css_width, float css_height, float dpr);
 void        grwave_set_layout(grwave_ctx*, int layout_id);          /* 0 = Telemetry */
 /* Param ids: 0 attack_s, 1 release_s, 2 peak_hold_s, 3 peak_gravity, 4 db_floor,
- * 5 reduced_motion (0/1), 6 time_s, 7 contest_mode (0 manual, 1 contest), 8 contest_period_s. */
+ * 5 reduced_motion (0/1), 6 time_s, 7 contest_mode (0 manual, 1 contest), 8 contest_period_s,
+ * 9 show_mode (0/1), 10 show_min_scene_s. */
 void        grwave_set_param(grwave_ctx*, int param_id, float value);
 void        grwave_set_track_info(grwave_ctx*, const char* utf8_title, float position_s, float duration_s);
 /* Stop / track change / end: clears meters and activation (not the archetype pick). */
@@ -53,6 +54,18 @@ const float* grwave_levels(grwave_ctx*);     /* [rmsL, rmsR, peakL, peakR], 0..1
 const float* grwave_activation(grwave_ctx*);
 /* [archetype, prev_archetype, transition_t 0..1 (1 = settled), mode 0/1, turn_elapsed_s] */
 const float* grwave_stage(grwave_ctx*);
+
+/* ABI v3 (Phase 2b): scenes and the Show Director.
+ * grwave_set_scene: manual pick 0..count-1 (cuts at once; in Show mode the turn restarts from it).
+ * Name / code: static UTF-8 strings ("CANDLE CIRCLE", "S-02"), NULL when out of range; ctx may be NULL.
+ * Show mode is param 9 (0 manual, 1 rotate on phrase boundaries); param 10 = minimum seconds per scene. */
+void        grwave_set_scene(grwave_ctx*, int scene_index);
+int         grwave_scene_count(grwave_ctx*);
+const char* grwave_scene_name(grwave_ctx*, int scene_index);
+const char* grwave_scene_code(grwave_ctx*, int scene_index);
+/* [scene, prev_scene, cut_t 0..1 (1 = settled), show_mode 0/1, scene_elapsed_s,
+ *  phase (0 idle, 1 boot, 2 live, 3 signal lost), phase_t_s, cut_count, boundary_cut_count] */
+const float* grwave_show_state(grwave_ctx*);
 
 #ifdef __cplusplus
 }

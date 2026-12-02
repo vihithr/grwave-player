@@ -1,4 +1,4 @@
-// Bootstrap: core (WASM, mock fallback) + painter + engine + player + controls, then the rAF loop.
+// Bootstrap: core (WASM, mock fallback) + painter + engine + player + rail controls, then the rAF loop.
 
 import { Painter } from './render/painter.js';
 import { applyPaletteCss, getPalette } from './render/palettes.js';
@@ -9,6 +9,8 @@ import { Playlist } from './audio/playlist.js';
 import { Player } from './player.js';
 import { Controls } from './ui/controls.js';
 import { ArchetypePicker } from './ui/archetype-picker.js';
+import { ScenePicker } from './ui/scene-picker.js';
+import { Rail } from './ui/rail.js';
 
 const SAMPLE_RATE = 44100;
 const MAX_DT = 0.1;
@@ -37,7 +39,7 @@ async function boot() {
 
   const core = await loadCore();
   chassis.dataset.core = core.kind;
-  if (core.kind === 'mock') note.textContent = 'Core offline: running on the backup face';
+  if (core.kind === 'mock') note.textContent = 'Core offline: backup face';
   else note.hidden = true;
 
   const engine = new Engine({
@@ -48,6 +50,9 @@ async function boot() {
   const player = new Player({ engine, core, playlist });
   const controls = new Controls(doc, player);
   const picker = new ArchetypePicker(doc, core, { palette });
+  const scenes = new ScenePicker(doc, core);
+  const rail = new Rail(doc);
+  controls.onMessageShown = () => rail.wake();
 
   // -- viewport ---------------------------------------------------------
   let lastW = 0;
@@ -98,6 +103,8 @@ async function boot() {
       painter.paint(core.drawList, core.drawLength, core.strings, core.stringsLength);
       controls.tick(pos, dur);
       picker.update(now);
+      scenes.update(now);
+      rail.update(now);
     } catch (err) {
       if (errors++ < 3) console.error('GRwave frame error', err);
     }
@@ -112,11 +119,11 @@ async function boot() {
   }, 1200);
 
   // Debug / test handle (read-only use).
-  window.__grwave = { core, engine, player, painter, picker };
+  window.__grwave = { core, engine, player, painter, picker, scenes, rail };
 }
 
 boot().catch((err) => {
   console.error('GRwave failed to start', err);
   const note = document.getElementById('face-note');
-  if (note) { note.hidden = false; note.textContent = 'The console failed to wake: ' + (err && err.message ? err.message : err); }
+  if (note) { note.hidden = false; note.textContent = 'The instrument failed to wake: ' + (err && err.message ? err.message : err); }
 });

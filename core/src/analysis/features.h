@@ -27,4 +27,26 @@ struct Features {
 
 void features_reset(Features& f);
 
+// ---- S-A addition (end of contract): the per-context extractor that fills Features once a frame.
+class FeatureExtractor {
+public:
+    // Clears every follower; out is reset to silence (band pointer kept).
+    void reset(Features& out);
+
+    // bands: kBandCount smoothed values 0..1 (stored into out.band, not copied).
+    // levels: [rmsL, rmsR, peakL, peakR] 0..1. l / r: the raw input window (n samples) or null.
+    // edges_hz: kBandCount + 1 band edges. playing: false treats the raw window as silence.
+    void step(const float* bands, const float* levels, const float* l, const float* r, int n,
+              const float* edges_hz, float dt, bool playing, Features& out);
+
+private:
+    float slow_[kBandCount] = {};   // ~90 ms spectrum follower for flux
+    float onset_base_ = 0.0f;
+    float onset_mean_ = 0.0f;
+    float onset_refr_ = 0.0f;
+    float energy_avg_ = 0.0f;
+    bool avg_init_ = false;
+    bool primed_ = false;
+};
+
 }  // namespace grwave

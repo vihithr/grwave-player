@@ -43,6 +43,10 @@ public:
     void clear(int slot);
     void set_color(int slot, float alpha);
     void set_glow(float amount);
+    // Multiplies every later set_glow amount (reset to 1 by begin()). The stage uses it to keep the
+    // whole frame flat in DORMANT and let glow grow with the activation state.
+    void set_glow_scale(float s) { glow_scale_ = s > 0.0f ? (s < 1.0f ? s : 1.0f) : 0.0f; }
+    float glow_scale() const { return glow_scale_; }
     void rect(float x, float y, float w, float h);
     void rect_stroke(float x, float y, float w, float h, float line_width);
     void round_rect(float x, float y, float w, float h, float radius, float line_width);
@@ -81,6 +85,7 @@ private:
     int records_ = 0;
     int overflow_ = 0;
     int overflow_total_ = 0;
+    float glow_scale_ = 1.0f;
 };
 
 }  // namespace grwave

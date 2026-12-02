@@ -46,6 +46,8 @@ private:
     ActivationOut out_;
     float energy_avg_ = 0.0f;
     bool avg_init_ = false;
+    float hi_avg_ = 0.0f;
+    bool hi_init_ = false;
     float onset_base_ = 0.0f;
     float onset_mean_ = 0.0f;
     float a_ = 0.0f;

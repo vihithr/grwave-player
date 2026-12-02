@@ -79,7 +79,8 @@ constexpr Entry kFont[] = {
     {'|', {R("..#.."), R("..#.."), R("..#.."), R("..#.."), R("..#.."), R("..#.."), R("..#..")}},
     {'{', {R(".###."), R(".###."), R(".###."), R(".###."), R(".###."), R(".###."), R(".###.")}},
     {'}', {R(".###."), R(".#.#."), R(".#.#."), R(".#.#."), R(".#.#."), R(".#.#."), R(".###.")}},
-    {'`', {R("#...#"), R("#.#.#"), R(".#.#."), R("....."), R("....."), R("....."), R(".....")}},
+    // superscript w: half height, hung from the cap line so GRʷAVE reads with a raised w
+    {'`', {R("#...#"), R("#.#.#"), R("#.#.#"), R(".#.#."), R("....."), R("....."), R(".....")}},
     {'@', {R("#...."), R("##..."), R("###.."), R("####."), R("###.."), R("##..."), R("#....")}},
 };
 constexpr int kFontCount = static_cast<int>(sizeof(kFont) / sizeof(kFont[0]));
@@ -88,6 +89,21 @@ constexpr unsigned char kMissing[kRows] = {R("....."), R("#####"), R("#...#"), R
                                            R("#...#"), R("#####"), R(".....")};
 
 constexpr int kBatch = 512;   // points per DOTS record
+
+bool is_cont(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
+
+// One glyph per UTF-8 code point. Returns the glyph byte to look up and advances i past the
+// code point. U+02B7 (modifier letter small w) maps to the superscript w; other non-ASCII code
+// points return 0 (drawn as the missing box).
+char next_glyph(const char* s, int& i) {
+    const unsigned char c = static_cast<unsigned char>(s[i++]);
+    if (c < 0x80) return static_cast<char>(c);
+    unsigned cp = 0;
+    int more = c >= 0xF0 ? 3 : (c >= 0xE0 ? 2 : (c >= 0xC0 ? 1 : 0));
+    cp = c & (more == 3 ? 0x07u : (more == 2 ? 0x0Fu : 0x1Fu));
+    while (more-- > 0 && s[i] && is_cont(s[i])) cp = (cp << 6) | (static_cast<unsigned char>(s[i++]) & 0x3Fu);
+    return cp == 0x02B7u ? '`' : '\0';
+}
 
 }  // namespace
 
@@ -106,7 +122,8 @@ float width_n(int chars, float px) {
 float width(const char* s, float px) {
     if (!s) return 0.0f;
     int n = 0;
-    while (s[n]) ++n;
+    for (int i = 0; s[i]; ++i)
+        if (!is_cont(s[i])) ++n;
     return width_n(n, px);
 }
 
@@ -124,12 +141,12 @@ float draw(DrawList& dl, float x, float y, float px, const char* s, int align, f
     int n = 0;
     const float half = 0.5f * px;
     const float size = px * clampf(dot, 0.2f, 1.0f);
-    for (int i = 0; s[i]; ++i) {
-        const char c = s[i];
+    for (int i = 0, g = 0; s[i]; ++g) {
+        const char c = next_glyph(s, i);
         if (c != ' ') {
-            const unsigned char* rows = glyph_rows(c);
+            const unsigned char* rows = c ? glyph_rows(c) : nullptr;
             if (!rows) rows = kMissing;
-            const float gx = x + static_cast<float>(i * kAdvance) * px;
+            const float gx = x + static_cast<float>(g * kAdvance) * px;
             for (int r = 0; r < kRows; ++r) {
                 const unsigned char bits = rows[r];
                 if (!bits) continue;

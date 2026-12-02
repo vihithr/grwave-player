@@ -106,15 +106,15 @@ GW_TEST(drawlist_valid_across_viewports_and_states) {
             grwave_set_viewport(ctx, vp.w, vp.h, vp.dpr);
             grwave_set_param(ctx, 5, static_cast<float>(rm));
             grwave_set_track_info(ctx, "A Very Long Title For The Haunted Console That Will Need Clipping", 133.0f, 296.0f);
-            for (int i = 0; i < 40; ++i) {
+            for (int i = 0; i < 200; ++i) {   // past the 2.4 s boot
                 fill_noise(ctx, 2048, 99u + i, 0.9f);
-                grwave_frame(ctx, 1.0f / 60.0f, i < 30 ? 1 : 2);
+                grwave_frame(ctx, 1.0f / 60.0f, i < 190 ? 1 : 2);
                 const ParseResult r = parse(grwave_drawlist_data(ctx), grwave_drawlist_length(ctx),
                                             grwave_strings_data(ctx), grwave_strings_length(ctx));
                 GW_CHECK(r.ok);
                 GW_CHECK(r.records >= 1);
                 GW_CHECK(ctx->drawlist.overflow_count() == 0);
-                if (vp.w >= 360.0f && i == 29) {
+                if (vp.w >= 360.0f && i == 189) {
                     GW_CHECK(r.ops_seen[grwave::kOpDots] > 0);   // pixel-font HUD
                     GW_CHECK(r.polylines >= 2);  // two live scope traces at least
                 }
@@ -137,29 +137,32 @@ GW_TEST(telemetry_text_content) {
     grwave_set_viewport(ctx, 1280.0f, 720.0f, 1.0f);
     grwave_set_track_info(ctx, "Crypt Lullaby", 133.0f, 296.0f);
     sink.len = 0;
+    grwave_frame(ctx, 1.0f / 60.0f, 1);   // first play: the boot sequence
+    GW_CHECK(has("GR\xCA\xB7" "AVE"));
+    GW_CHECK(has("CALIBRATING"));
+    for (int i = 0; i < 200; ++i) grwave_frame(ctx, 1.0f / 60.0f, 1);
+    sink.len = 0;
     grwave_frame(ctx, 1.0f / 60.0f, 1);
-    GW_CHECK(has("GR`AVE"));
+    GW_CHECK(has("S-01"));
     GW_CHECK(has("TELEMETRY"));
     GW_CHECK(has("[C-01] WITCHING HOUR // WESTERN OCCULT"));
     GW_CHECK(has("STATE {}}} DORMANT"));
     GW_CHECK(has("MANUAL"));
     GW_CHECK(has("NOW SUMMONING"));
     GW_CHECK(has("02:13 / 04:56"));
-    GW_CHECK(has("PWR"));
-    GW_CHECK(has("SIGNAL"));
+    GW_CHECK(has("SPECTRUM"));
+    GW_CHECK(has("SCOPE CH1 L / CH2 R"));
     GW_CHECK(strings_contain(ctx, "Crypt Lullaby"));
-    // Narrow viewport still carries the header, the readout and both dials.
-    grwave_set_viewport(ctx, 360.0f, 450.0f, 2.0f);
+    // A phone in portrait is letterboxed: the header and footer grammar still carries the essentials.
+    grwave_set_viewport(ctx, 390.0f, 844.0f, 3.0f);
     sink.len = 0;
     grwave_frame(ctx, 1.0f / 60.0f, 1);
     GW_CHECK(has("[C-01]"));
-    GW_CHECK(has("STATE"));
-    GW_CHECK(has("LEVEL L"));
+    GW_CHECK(has("DORMANT"));
     GW_CHECK(has("02:13 / 04:56"));
     ctx->text_sink = nullptr;
     grwave_destroy(ctx);
-}
-GW_TEST(drawlist_overflow_truncates_and_counts) {
+}GW_TEST(drawlist_overflow_truncates_and_counts) {
     grwave::DrawList dl(64, 16);
     dl.begin();
     for (int i = 0; i < 100; ++i) dl.rect(1, 2, 3, 4);

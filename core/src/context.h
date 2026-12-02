@@ -1,9 +1,11 @@
 // Private definition of grwave_ctx. Not part of the public ABI; tests may include it.
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include "analysis/bands.h"
+#include "analysis/features.h"
 #include "analysis/levels.h"
 #include "analysis/params.h"
 #include "analysis/scope.h"
@@ -13,6 +15,8 @@
 #include "dynamics/ballistics.h"
 #include "render/drawlist.h"
 #include "render/text_format.h"
+#include "scenes/scene.h"
+#include "show/director.h"
 
 struct grwave_ctx {
     grwave_ctx(int sample_rate, int window_size);
@@ -40,9 +44,31 @@ struct grwave_ctx {
         act_abi[4] = a.energy; act_abi[5] = a.onset; act_abi[6] = a.hi_density; act_abi[7] = a.width;
         stage_abi[0] = static_cast<float>(s.archetype); stage_abi[1] = static_cast<float>(s.prev);
         stage_abi[2] = s.transition_t; stage_abi[3] = static_cast<float>(s.mode); stage_abi[4] = s.turn_elapsed_s;
+        const grwave::ShowOut& w = show.out();
+        show_abi[0] = static_cast<float>(w.scene); show_abi[1] = static_cast<float>(w.prev); show_abi[2] = w.cut_t;
+        show_abi[3] = w.show ? 1.0f : 0.0f; show_abi[4] = w.scene_elapsed_s; show_abi[5] = static_cast<float>(w.phase);
+        show_abi[6] = w.phase_t; show_abi[7] = static_cast<float>(w.cuts);
+        show_abi[8] = static_cast<float>(w.boundary_cuts);
     }
     float targets[grwave::kBandCount] = {};
     grwave::RawLevels raw{};
+    grwave::Features feat{};
+    grwave::FeatureExtractor features;
+    grwave::ShowDirector show;
+    float show_abi[9] = {0, 0, 1, 0, 0, 0, 0, 0, 0};   // grwave_show_state()
+    // Per-scene scratch (SceneCtx::mem): allocated with the context, 16-byte aligned by scene_mem().
+    unsigned char scene_mem_raw[grwave::kSceneMemBytes + 16] = {};
+    void* scene_mem() {
+        const auto p = reinterpret_cast<std::uintptr_t>(scene_mem_raw);
+        return scene_mem_raw + ((16u - (p & 15u)) & 15u);
+    }
+    // Zero the scratch and let the active scene initialise it.
+    void reset_scene() {
+        unsigned char* m = static_cast<unsigned char*>(scene_mem());
+        for (int i = 0; i < grwave::kSceneMemBytes; ++i) m[i] = 0;
+        const grwave::Scene& s = grwave::scene_at(show.out().scene);
+        if (s.reset) s.reset(m);
+    }
 
     float view_w = 0.0f;
     float view_h = 0.0f;
