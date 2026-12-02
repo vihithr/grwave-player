@@ -126,6 +126,13 @@ const mono = { duration: 4, numberOfChannels: 1 };
   const core = { reset: () => resets.push('reset') };
   const engine = new Engine({ onContext: () => {} });
   const playlist = new Playlist();
+  // synthesized demo first, then the bundled tracks, all permanent
+  assert.equal(playlist.items[0].url, undefined);
+  assert.equal(playlist.permanentCount, 4);
+  assert.ok(playlist.items.slice(1).every((it) => it.kind === 'demo' && /\/audio\/pd-.+\.opus$/.test(it.url)));
+  assert.equal(playlist.clear(), false, 'exorcise keeps bundled tracks');
+  // the flow below assumes a single permanent item
+  playlist.items.length = 1;
   // stub demo + file decoding so no real audio is needed
   playlist.ensureBuffer = async (item) => {
     item.buffer = item.kind === 'demo' ? stereo : mono;

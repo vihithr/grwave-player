@@ -26,6 +26,18 @@ function demoLabel(title) {
   return `GRʷAVE Demo — ${title} (synthesized)`;
 }
 
+// Bundled audio files shipped with the site (see ASSETS.md for provenance).
+// They are permanent like the synthesized demo (kind 'demo') but fetched from a URL.
+export const BUNDLED_TRACKS = [
+  { file: 'pd-danse-macabre-stokowski-1925.opus', title: 'Saint-Saëns — Danse macabre', credit: 'Stokowski 1925, public domain', duration: 180.01 },
+  { file: 'pd-hall-mountain-king-musopen.opus', title: 'Grieg — In the Hall of the Mountain King', credit: 'Musopen, public domain', duration: 154.01 },
+  { file: 'pd-chopin-funeral-march-xenopoulos.opus', title: 'Chopin — Marche funèbre', credit: 'Xenopoulos, CC0', duration: 180.03 },
+];
+
+function bundledLabel(t) {
+  return `${t.title} (${t.credit})`;
+}
+
 export class Playlist {
   constructor() {
     this.items = [];
@@ -44,6 +56,30 @@ export class Playlist {
       duration: 0,
       status: 'ready',
     });
+    for (const t of BUNDLED_TRACKS) {
+      this.items.push({
+        id: nextId++,
+        kind: 'demo',
+        title: t.title,
+        label: bundledLabel(t),
+        url: new URL(`../../audio/${t.file}`, import.meta.url).href,
+        file: null,
+        buffer: null,
+        duration: t.duration,
+        status: 'ready',
+      });
+    }
+  }
+
+  /** Number of permanent items (synthesized demo + bundled tracks). */
+  get permanentCount() {
+    return this.items.filter((it) => it.kind === 'demo').length;
+  }
+
+  async _fetchDecode(item) {
+    const res = await fetch(item.url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return this._getDecoder().decodeAudioData(await res.arrayBuffer());
   }
 
   _touch() {
@@ -144,6 +180,12 @@ export class Playlist {
       if (item.kind === 'file') this._remember(item, item.buffer, item);
       return item.buffer;
     }
+    if (item.url) {
+      const buffer = await this._fetchDecode(item);
+      item.duration = buffer.duration;
+      this._remember(item, buffer, item);
+      return buffer;
+    }
     if (item.kind === 'demo') {
       if (!this._demoPromise) {
         this._demoPromise = import('./demo-track.js')
@@ -185,7 +227,7 @@ export class Playlist {
     const changed = keep.length !== this.items.length;
     for (const it of this.items) if (it.kind !== 'demo') it.buffer = null;
     this.items = keep;
-    this._cached = [];
+    this._cached = this._cached.filter((it) => it.kind === 'demo');
     if (changed) this._touch();
     return changed;
   }

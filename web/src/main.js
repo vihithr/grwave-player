@@ -1,13 +1,14 @@
 // Bootstrap: core (WASM, mock fallback) + painter + engine + player + controls, then the rAF loop.
 
 import { Painter } from './render/painter.js';
-import { applyThemeCss, getTheme } from './render/themes.js';
+import { applyPaletteCss, getPalette } from './render/palettes.js';
 import { loadWasmCore } from './core/wasm-core.js';
 import { createMockCore } from './core/mock-core.js';
 import { Engine, STATE } from './audio/engine.js';
 import { Playlist } from './audio/playlist.js';
 import { Player } from './player.js';
 import { Controls } from './ui/controls.js';
+import { ArchetypePicker } from './ui/archetype-picker.js';
 
 const SAMPLE_RATE = 44100;
 const MAX_DT = 0.1;
@@ -30,9 +31,9 @@ async function boot() {
   const canvas = doc.getElementById('face');
   const note = doc.getElementById('face-note');
 
-  const theme = getTheme();
-  applyThemeCss(theme);
-  const painter = new Painter(canvas, { theme });
+  const palette = getPalette();
+  applyPaletteCss(palette);
+  const painter = new Painter(canvas, { palette });
 
   const core = await loadCore();
   chassis.dataset.core = core.kind;
@@ -46,6 +47,7 @@ async function boot() {
   const playlist = new Playlist();
   const player = new Player({ engine, core, playlist });
   const controls = new Controls(doc, player);
+  const picker = new ArchetypePicker(doc, core, { palette });
 
   // -- viewport ---------------------------------------------------------
   let lastW = 0;
@@ -95,6 +97,7 @@ async function boot() {
       core.frame(dt, state);
       painter.paint(core.drawList, core.drawLength, core.strings, core.stringsLength);
       controls.tick(pos, dur);
+      picker.update(now);
     } catch (err) {
       if (errors++ < 3) console.error('GRwave frame error', err);
     }
@@ -109,7 +112,7 @@ async function boot() {
   }, 1200);
 
   // Debug / test handle (read-only use).
-  window.__grwave = { core, engine, player, painter };
+  window.__grwave = { core, engine, player, painter, picker };
 }
 
 boot().catch((err) => {

@@ -22,9 +22,23 @@ set(GRWAVE_CORE_SOURCES
   core/src/analysis/scope.cpp
   core/src/dynamics/ballistics.cpp
   core/src/dynamics/afterimage.cpp
+  core/src/dynamics/activation.cpp
   core/src/render/drawlist.cpp
   core/src/render/text_format.cpp
-  core/src/layouts/console.cpp
+  core/src/render/shapes.cpp
+  core/src/render/pixel_font.cpp
+  core/src/render/glyph.cpp
+  core/src/costumes/archetypes.cpp
+  core/src/costumes/contest.cpp
+  core/src/costumes/glyphs_c01.cpp
+  core/src/costumes/glyphs_c02.cpp
+  core/src/costumes/glyphs_c03.cpp
+  core/src/costumes/glyphs_c04.cpp
+  core/src/costumes/forms_spectrum.cpp
+  core/src/costumes/forms_dial.cpp
+  core/src/costumes/forms_rail.cpp
+  core/src/costumes/forms_field.cpp
+  core/src/layouts/telemetry.cpp
 )
 
 # Object library so every exported symbol reaches the WASM link without whole-archive tricks.
@@ -50,6 +64,7 @@ if(GRWAVE_BUILD_TESTS)
     core/tests/test_analysis.cpp
     core/tests/test_dynamics.cpp
     core/tests/test_drawlist.cpp
+    core/tests/test_costumes.cpp
   )
   target_link_libraries(grwave_tests PRIVATE grwave_core)
   target_include_directories(grwave_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/src)
@@ -77,11 +92,27 @@ if(GRWAVE_BUILD_TESTS)
     reset_clears_peaks_and_state
     frame_does_not_allocate
     drawlist_valid_across_viewports_and_states
-    console_text_content
+    telemetry_text_content
     drawlist_overflow_truncates_and_counts
     drawlist_sanitizes_nan
     utf8_clipping_never_splits_codepoints
     title_truncated_on_utf8_boundary
+    activation_hysteresis_and_dwell
+    activation_steady_noise_has_no_transitions_after_settling
+    activation_possessed_is_event_only_with_cooldown_and_bounded_share
+    activation_reduced_motion_never_possessed_and_never_flashes
+    activation_flashes_at_most_three_per_second
+    activation_pause_releases_to_dormant_within_5s_without_flash
+    activation_reset_snaps_to_dormant_and_clears_cooldown
+    activation_is_frame_rate_independent_and_nan_safe
+    contest_director_rotates_on_phrase_boundary_or_after_grace
+    contest_mode_does_not_change_activation
+    archetype_data_is_well_formed
+    bar_top_equals_band_value_in_every_form_and_state
+    cap_sits_on_the_peak_value
+    draw_list_fits_capacity_in_possessed_wipe_at_2560x1440
+    glyph_trace_scan_and_matrix_modes
+    pixel_font_and_shapes_basics
   )
   foreach(t IN LISTS GRWAVE_TEST_NAMES)
     add_test(NAME ${t} COMMAND grwave_tests ${t})

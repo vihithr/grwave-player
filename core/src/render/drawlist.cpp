@@ -18,6 +18,10 @@ constexpr int kArgc[kOpCount] = {
     6,   // ARC
     7,   // TEXT
     7,   // LINEAR_GRADIENT_RECT
+    -1,  // POLYGON n, points
+    -1,  // DOTS size, n, points
+    4,   // CLIP_RECT
+    0,   // CLIP_RESET
 };
 
 float sanitize(float v) { return v == v ? v : 0.0f; }
@@ -137,6 +141,31 @@ void DrawList::linear_gradient_rect(float x, float y, float w, float h, int top,
     put(kOpLinearGradientRect); put(7);
     put(sanitize(x)); put(sanitize(y)); put(sanitize(w)); put(sanitize(h));
     put(static_cast<float>(top)); put(static_cast<float>(bottom)); put(sanitize(alpha));
+}
+
+void DrawList::polygon(int n, const float* xy) {
+    if (n < 3 || !xy) return;
+    if (!reserve(3 + 2 * n)) return;
+    put(kOpPolygon); put(static_cast<float>(1 + 2 * n)); put(static_cast<float>(n));
+    for (int i = 0; i < 2 * n; ++i) put(sanitize(xy[i]));
+}
+
+void DrawList::dots(float size, int n, const float* xy) {
+    if (n < 1 || !xy) return;
+    if (!reserve(4 + 2 * n)) return;
+    put(kOpDots); put(static_cast<float>(2 + 2 * n)); put(sanitize(size)); put(static_cast<float>(n));
+    for (int i = 0; i < 2 * n; ++i) put(sanitize(xy[i]));
+}
+
+void DrawList::clip_rect(float x, float y, float w, float h) {
+    if (!reserve(6)) return;
+    put(kOpClipRect); put(4);
+    put(sanitize(x)); put(sanitize(y)); put(sanitize(w < 0.0f ? 0.0f : w)); put(sanitize(h < 0.0f ? 0.0f : h));
+}
+
+void DrawList::clip_reset() {
+    if (!reserve(2)) return;
+    put(kOpClipReset); put(0);
 }
 
 }  // namespace grwave

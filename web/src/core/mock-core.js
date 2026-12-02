@@ -1,16 +1,20 @@
 // Pure-JS stand-in with the same interface as wasm-core.js. Used when the WASM core
-// cannot load. It draws a valid v1.0 "CORE OFFLINE" console face: bezel, message,
-// and simple L/R level bars computed from the input window.
+// cannot load. It draws a valid v1.0 "CORE OFFLINE" console face (hard-edged: hairlines,
+// chamfered outline, tick scales, monospace telemetry text) and simple L/R level bars
+// computed from the input window. It never uses v1.1 opcodes.
 
 import { formatTime } from '../ui/format.js';
 
 export const WINDOW_SIZE = 2048;
 const VERSION = 0x00010000;
 
-// opcodes (design.md section 3)
-const CLEAR = 0, SET_COLOR = 1, SET_GLOW = 2, RECT = 3, RECT_STROKE = 4, ROUND_RECT = 5, TEXT = 9;
-// theme slots
-const BG = 0, BEZEL = 2, INK = 3, INK_DIM = 4, PRIMARY = 5, WARN = 7, GRID = 9, SCREEN = 10;
+// opcodes (v1.0 only)
+const CLEAR = 0, SET_COLOR = 1, SET_GLOW = 2, RECT = 3, RECT_STROKE = 4, LINE = 6, TEXT = 9;
+// base slots
+const BG = 0, INK = 3, PRIMARY = 5, WARN = 7, GRID = 9, SCREEN = 10, HUD = 11, HUD_DIM = 12;
+
+const IDLE_ACTIVATION = new Float32Array(8);
+const IDLE_STAGE = new Float32Array([0, 0, 1, 0, 0]);
 
 export function createMockCore({ sampleRate = 44100 } = {}) {
   return new MockCore(sampleRate);
@@ -19,6 +23,7 @@ export function createMockCore({ sampleRate = 44100 } = {}) {
 export class MockCore {
   constructor(sampleRate) {
     this.kind = 'mock';
+    this.hasV2 = false;
     this.windowSize = WINDOW_SIZE;
     this.sampleRate = sampleRate;
     this.inputL = new Float32Array(WINDOW_SIZE);
@@ -37,6 +42,7 @@ export class MockCore {
     this._pos = 0;
     this._dur = 0;
     this._n = 0;
+    this._records = 0;
     this._rms = [0, 0];
     this._peak = [0, 0];
     this._time = 0;
@@ -48,6 +54,8 @@ export class MockCore {
   setViewport(w, h) { this._w = w; this._h = h; }
   setLayout() {}
   setParam(id, value) { if (id === 6) this._time = value; }
+  setArchetype() {}
+  setContest() {}
   setTrackInfo(title, positionS, durationS) {
     this._title = title;
     this._pos = positionS;
@@ -106,11 +114,24 @@ export class MockCore {
     this._records++;
   }
 
-  _text(x, y, size, align, font, s) {
+  _text(x, y, size, align, s) {
     if (!s) return;
     if (this.stringsLength + s.length * 4 > this.strings.length) return;
     const [off, len] = this._str(s);
-    if (len > 0) this._rec(TEXT, x, y, size, align, font, off, len);
+    if (len > 0) this._rec(TEXT, x, y, size, align, 0, off, len);
+  }
+
+  /** Chamfered outline (45 degree corner cuts) from eight hairlines. */
+  _chamferOutline(x, y, w, h, c, lw) {
+    const r = x + w, b = y + h;
+    this._rec(LINE, x + c, y, r - c, y, lw);
+    this._rec(LINE, r, y + c, r, b - c, lw);
+    this._rec(LINE, r - c, b, x + c, b, lw);
+    this._rec(LINE, x, b - c, x, y + c, lw);
+    this._rec(LINE, r - c, y, r, y + c, lw);
+    this._rec(LINE, r, b - c, r - c, b, lw);
+    this._rec(LINE, x + c, b, x, b - c, lw);
+    this._rec(LINE, x, y + c, x + c, y, lw);
   }
 
   _build() {
@@ -121,27 +142,27 @@ export class MockCore {
     this.stringsLength = 0;
 
     this._rec(CLEAR, BG);
-    this._rec(SET_COLOR, BEZEL, 1);
-    this._rec(ROUND_RECT, 4, 4, w - 8, h - 8, 14, 0);
     this._rec(SET_COLOR, SCREEN, 1);
-    this._rec(ROUND_RECT, 18, 18, w - 36, h - 36, 8, 0);
+    this._rec(RECT, 8, 8, w - 16, h - 16);
     this._rec(SET_COLOR, GRID, 1);
-    this._rec(RECT_STROKE, 18, 18, w - 36, h - 36, 1);
+    this._rec(RECT_STROKE, 8.5, 8.5, w - 17, h - 17, 1);
+    this._rec(SET_COLOR, HUD_DIM, 1);
+    this._chamferOutline(4.5, 4.5, w - 9, h - 9, 14, 1);
 
     const flicker = 0.85 + 0.15 * Math.sin(this._time * 2.1);
     const cx = w / 2;
     const big = Math.max(18, Math.min(54, w / 12));
     this._rec(SET_GLOW, 0.8);
     this._rec(SET_COLOR, WARN, flicker);
-    this._text(cx, h * 0.34, big, 1, 1, 'CORE OFFLINE');
+    this._text(cx, h * 0.34, big, 1, 'CORE OFFLINE');
     this._rec(SET_GLOW, 0);
 
     const small = Math.max(10, Math.min(15, w / 48));
-    this._rec(SET_COLOR, INK_DIM, 1);
-    this._text(cx, h * 0.34 + big * 0.7, small, 1, 0, 'analysis core failed to load');
-    this._text(cx, h * 0.34 + big * 0.7 + small * 1.6, small, 1, 0, 'audio playback still works');
+    this._rec(SET_COLOR, HUD_DIM, 1);
+    this._text(cx, h * 0.34 + big * 0.7, small, 1, 'ANALYSIS CORE FAILED TO LOAD');
+    this._text(cx, h * 0.34 + big * 0.7 + small * 1.6, small, 1, 'AUDIO PLAYBACK STILL WORKS');
 
-    // L / R level bars
+    // L / R level bars with a hairline frame and tick scale
     const bx = 40;
     const bw = w - 80;
     const bh = Math.max(8, h * 0.035);
@@ -149,24 +170,27 @@ export class MockCore {
       const by = h * 0.58 + ch * (bh + 14);
       this._rec(SET_COLOR, GRID, 1);
       this._rec(RECT, bx, by, bw, bh);
+      this._rec(SET_COLOR, HUD_DIM, 1);
+      this._rec(RECT_STROKE, bx - 0.5, by - 0.5, bw + 1, bh + 1, 1);
+      for (let k = 0; k <= 10; k++) this._rec(LINE, bx + (bw * k) / 10, by + bh, bx + (bw * k) / 10, by + bh + (k % 5 === 0 ? 5 : 3), 1);
       this._rec(SET_COLOR, PRIMARY, 1);
       this._rec(SET_GLOW, 0.6);
       this._rec(RECT, bx, by, bw * this._levels[ch], bh);
       this._rec(SET_GLOW, 0);
-      this._rec(RECT, bx + bw * this._levels[2 + ch] - 2, by - 2, 3, bh + 4);
-      this._rec(SET_COLOR, INK, 1);
-      this._text(bx - 8, by + bh - 1, small, 2, 0, ch === 0 ? 'L' : 'R');
+      this._rec(RECT, bx + bw * this._levels[2 + ch] - 2, by - 2, 2, bh + 4);
+      this._rec(SET_COLOR, HUD, 1);
+      this._text(bx - 8, by + bh - 1, small, 2, ch === 0 ? 'L' : 'R');
     }
 
     // readout strip
     this._rec(SET_COLOR, INK, 1);
-    this._text(30, h - 30, small + 1, 0, 0, this._title ? `NOW SUMMONING: ${this._title}` : 'NOW SUMMONING: nothing');
+    this._text(30, h - 30, small + 1, 0, this._title ? `NOW SUMMONING: ${this._title}` : 'NOW SUMMONING: NOTHING');
     const key = Math.floor(this._pos) * 100000 + Math.floor(this._dur);
     if (key !== this._clockKey) {
       this._clockKey = key;
       this._clockText = `${formatTime(this._pos)} / ${formatTime(this._dur)}`;
     }
-    this._text(w - 30, h - 30, small + 1, 2, 0, this._clockText);
+    this._text(w - 30, h - 30, small + 1, 2, this._clockText);
 
     this.drawList[0] = VERSION;
     this.drawList[1] = this._records;
@@ -176,5 +200,9 @@ export class MockCore {
   bands() { return this._bands; }
   peaks() { return this._peaks; }
   levels() { return this._levels; }
+  /** Idle: DORMANT. */
+  activation() { return IDLE_ACTIVATION; }
+  /** Idle: archetype 0, manual. */
+  stage() { return IDLE_STAGE; }
   destroy() {}
 }

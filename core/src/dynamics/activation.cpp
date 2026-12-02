@@ -1,0 +1,161 @@
+#include "dynamics/activation.h"
+
+#include <cmath>
+
+#include "render/geom.h"
+
+namespace grwave {
+
+namespace {
+
+// Non-finite input is silence (unit() alone would clamp +inf to 1).
+float sane(float v) { return std::isfinite(v) ? unit(v) : 0.0f; }
+
+float follow_alpha(float dt, float tau) { return tau > 1e-4f ? 1.0f - std::exp(-dt / tau) : 1.0f; }
+
+}  // namespace
+
+void Activation::reset() {
+    out_ = ActivationOut{};
+    energy_avg_ = 0.0f;
+    avg_init_ = false;
+    onset_base_ = 0.0f;
+    onset_mean_ = 0.0f;
+    a_ = 0.0f;
+    base_ = kDormant;
+    dwell_ = ActivationParams{}.min_dwell_s;   // the first rise is not held back
+    climax_ = 0.0f;
+    burst_ = false;
+    burst_t_ = 0.0f;
+    cooldown_ = 0.0f;
+    flash_t_ = 0.0f;
+    flash_gap_ = 0.0f;
+    reveal_[0] = reveal_[1] = 0.0f;
+}
+
+void Activation::step(const float* bands, const float* levels, float dt, bool playing, bool reduced_motion,
+                      const ActivationParams& p) {
+    if (!(dt >= 0.0f)) dt = 0.0f;   // also catches NaN
+    if (dt > kMaxDt) dt = kMaxDt;
+    update_signals(bands, levels, dt, playing, p);
+    update_machine(dt, playing, reduced_motion, p);
+}
+
+void Activation::update_signals(const float* bands, const float* levels, float dt, bool playing,
+                                const ActivationParams& p) {
+    const float lv_l = levels ? sane(levels[0]) : 0.0f;
+    const float lv_r = levels ? sane(levels[1]) : 0.0f;
+    const float energy = 0.5f * (lv_l + lv_r);
+
+    // Loudness: absolute map blended with loudness relative to this track's own slow average.
+    if (!avg_init_) {
+        if (energy > 0.05f) { energy_avg_ = energy; avg_init_ = true; }
+    } else {
+        energy_avg_ += (energy - energy_avg_) * follow_alpha(dt, p.energy_avg_s);
+    }
+    const float e_abs = clamp01((energy - p.energy_lo) / maxf(p.energy_span, 1e-3f));
+    const float e_rel = avg_init_ ? clamp01(0.5f + (energy - energy_avg_) * p.energy_rel_gain) : 0.5f;
+    const float energy_n = p.energy_abs_mix * e_abs + (1.0f - p.energy_abs_mix) * e_rel;
+    // Low-band onset: rise over a slow baseline, divided by the running mean of that rise.
+    float low = 0.0f;
+    float hi = 0.0f;
+    if (bands) {
+        for (int i = 0; i <= p.onset_band_hi; ++i) low += sane(bands[i]);
+        low /= static_cast<float>(p.onset_band_hi + 1);
+        float s = 0.0f;
+        for (int i = p.hi_band_lo; i < kBandCount; ++i) s += sane(bands[i]);
+        hi = s / static_cast<float>(kBandCount - p.hi_band_lo);
+    }
+    const float rise = maxf(0.0f, low - onset_base_);
+    onset_base_ += (low - onset_base_) * follow_alpha(dt, p.onset_base_s);
+    onset_mean_ += (rise - onset_mean_) * follow_alpha(dt, p.onset_mean_s);
+    const float onset = clampf(rise / maxf(onset_mean_, p.onset_floor), 0.0f, 10.0f);
+
+    const float sum = lv_l + lv_r;
+    const float width = sum > 1e-4f ? clamp01(std::fabs(lv_l - lv_r) / sum) : 0.0f;
+
+    float drive = p.w_energy * energy_n + p.w_hi * clamp01((hi - p.hi_lo) / maxf(p.hi_span, 1e-3f)) + p.w_onset * minf(onset / p.onset_norm, 1.0f) +
+                  p.w_width * width;
+    drive = playing ? unit(drive) : 0.0f;
+    a_ += (drive - a_) * follow_alpha(dt, drive > a_ ? p.rise_s : p.fall_s);
+
+    out_.energy = energy;
+    out_.onset = playing ? onset : 0.0f;
+    out_.hi_density = hi;
+    out_.width = width;
+    out_.drive = drive;
+    out_.follow = a_;
+}
+
+void Activation::update_machine(float dt, bool playing, bool reduced_motion, const ActivationParams& p) {
+    dwell_ += dt;
+    if (dwell_ >= p.min_dwell_s) {
+        int next = base_;
+        if (base_ == kDormant) {
+            if (a_ > p.awake_enter) next = kAwake;
+        } else if (base_ == kAwake) {
+            if (a_ > p.manifest_enter) next = kManifest;
+            else if (a_ < p.awake_leave) next = kDormant;
+        } else if (a_ < p.manifest_leave) {
+            next = kAwake;
+        }
+        if (next != base_) {
+            base_ = next;
+            dwell_ = 0.0f;
+        }
+    }
+
+    // POSSESSED: an event on top of MANIFEST, never held, followed by a cooldown.
+    const float t_hold_end = p.burst_rise_s + p.burst_hold_s;
+    const float t_end = t_hold_end + p.burst_fall_s;
+    cooldown_ = maxf(0.0f, cooldown_ - dt);
+    flash_gap_ = maxf(0.0f, flash_gap_ - dt);
+    flash_t_ = maxf(0.0f, flash_t_ - dt);
+
+    if (burst_) {
+        burst_t_ += dt;
+        if ((!playing || reduced_motion) && burst_t_ < t_hold_end) burst_t_ = t_hold_end;   // release now
+        if (burst_t_ >= t_end) {
+            burst_ = false;
+            burst_t_ = 0.0f;
+            cooldown_ = p.cooldown_s;
+            climax_ = 0.0f;
+        }
+    } else {
+        if (a_ > p.climax_level) climax_ += dt;
+        else climax_ = maxf(0.0f, climax_ - 2.0f * dt);
+        if (!reduced_motion && playing && base_ == kManifest && dwell_ >= p.possess_after_manifest_s && cooldown_ <= 0.0f) {
+            const bool surge = out_.onset > p.surge_onset && a_ > p.surge_level;
+            const bool climax = climax_ >= p.climax_hold_s;
+            if (surge || climax) {
+                burst_ = true;
+                burst_t_ = 0.0f;
+                climax_ = 0.0f;
+                if (flash_gap_ <= 0.0f) {
+                    flash_t_ = p.flash_s;
+                    flash_gap_ = p.flash_gap_s;
+                }
+            }
+        }
+    }
+
+    float surge = 0.0f;
+    if (burst_) {
+        if (burst_t_ < p.burst_rise_s) surge = smooth01(burst_t_ / p.burst_rise_s);
+        else if (burst_t_ < t_hold_end) surge = 1.0f;
+        else surge = 1.0f - smooth01((burst_t_ - t_hold_end) / p.burst_fall_s);
+    }
+
+    const float ra = follow_alpha(dt, p.reveal_s);
+    reveal_[0] += ((base_ >= kAwake ? 1.0f : 0.0f) - reveal_[0]) * ra;
+    reveal_[1] += ((base_ >= kManifest ? 1.0f : 0.0f) - reveal_[1]) * ra;
+
+    out_.state = burst_ ? kPossessed : base_;
+    out_.reveal_awake = reveal_[0];
+    out_.reveal_manifest = reveal_[1];
+    out_.surge = surge;
+    out_.flash = flash_t_ > 0.0f ? flash_t_ / p.flash_s : 0.0f;
+    out_.cooldown = cooldown_;
+}
+
+}  // namespace grwave

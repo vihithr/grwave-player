@@ -4,19 +4,25 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#070a08">
-  <meta name="description" content="GRʷAVE Player: a haunted retro audio console that runs in your browser. Drop in your own music or summon the bundled synthesized demo.">
-  <title>GRʷAVE Player — Haunted Audio Console</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23070a08'/%3E%3Cpath d='M16 4c-5 0-8 4-8 9v13l3-3 2.5 3L16 26l2.5 0 2.5-3 3 3V13c0-5-3-9-8-9z' fill='%2339ff88'/%3E%3Ccircle cx='13' cy='13' r='1.8' fill='%23070a08'/%3E%3Ccircle cx='19' cy='13' r='1.8' fill='%23070a08'/%3E%3C/svg%3E">
+  <meta name="theme-color" content="#050608">
+  <meta name="description" content="GRʷAVE Player: a paranormal telemetry console that runs in your browser. Drop in your own music or summon the bundled synthesized demo and watch the instrument put on a costume.">
+  <title>GRʷAVE Player — Haunted Telemetry Console</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M0 0h32v32H0z' fill='%23050608'/%3E%3Cpath d='M6 26V16h4v10zM12 26V8h4v18zM18 26V12h4v14zM24 26V19h4v7z' fill='%238fe8ff'/%3E%3Cpath d='M4 4h24' stroke='%235b6675' stroke-width='1'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles/console.css">
   <link rel="modulepreload" href="src/main.js">
 </head>
 <body>
-  <main class="chassis" id="chassis" data-play="stopped" data-core="booting">
-    <i class="screw tl" aria-hidden="true"></i><i class="screw tr" aria-hidden="true"></i>
-    <i class="screw bl" aria-hidden="true"></i><i class="screw br" aria-hidden="true"></i>
+  <main class="chassis" id="chassis" data-play="stopped" data-core="booting" data-state="DORMANT" data-archetype="C-01">
+    <h1 class="sr-only">GRʷAVE Player, a paranormal telemetry console</h1>
 
-    <h1 class="sr-only">GRʷAVE Player, a haunted audio console</h1>
+    <div class="strip" aria-hidden="true">
+      <span class="strip-id">GR&#x02B7;AVE</span>
+      <span class="strip-rule"></span>
+      <span class="strip-tag">TELEMETRY</span>
+      <span class="strip-tag strip-arch"></span>
+      <span class="strip-tag strip-state"></span>
+      <span class="strip-tag strip-mode"></span>
+    </div>
 
     <section class="face-wrap" id="face-wrap" aria-label="Console display">
       <div class="face">
@@ -27,6 +33,8 @@
 
     <noscript><p class="noscript">GRʷAVE needs JavaScript to summon sound.</p></noscript>
 
+    <div class="sr-only" id="announce" role="status" aria-live="polite" aria-atomic="true"></div>
+
     <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
       <defs>
         <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></symbol>
@@ -34,14 +42,14 @@
         <symbol id="i-stop" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></symbol>
         <symbol id="i-prev" viewBox="0 0 24 24"><path d="M5 5h2.6v14H5zM19 5v14L8.8 12z"/></symbol>
         <symbol id="i-next" viewBox="0 0 24 24"><path d="M16.4 5H19v14h-2.6zM5 5l10.2 7L5 19z"/></symbol>
-        <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/></symbol>
+        <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/></symbol>
       </defs>
     </svg>
 
     <section class="deck" id="deck" aria-label="Control deck">
       <div class="deck-left">
         <div class="unit unit-transport">
-          <h2 class="plate">Transport</h2>
+          <h2 class="plate" data-ch="CH-01">Transport</h2>
           <div class="keys" role="group" aria-label="Transport controls">
             <button type="button" class="key key-prev" id="btn-prev" aria-label="Previous track" title="Previous track (P)">
               <span class="led" aria-hidden="true"></span>
@@ -72,7 +80,7 @@
         </div>
 
         <div class="unit unit-level">
-          <h2 class="plate">Output level</h2>
+          <h2 class="plate" data-ch="CH-02">Output level</h2>
           <div class="level-row">
             <div class="fader-wrap">
               <input type="range" class="slider fader" id="volume" min="0" max="100" step="1" value="80" aria-label="Volume" title="Volume (Up / Down)">
@@ -86,8 +94,38 @@
           </div>
         </div>
 
+        <div class="unit unit-entity">
+          <h2 class="plate" data-ch="CH-03">Entity</h2>
+          <div class="entity-row">
+            <div class="seg-sel" id="archetype-picker" role="group" aria-label="Archetype">
+              <button type="button" class="opt" data-id="0" aria-pressed="true" aria-label="C-01 Witching Hour" title="C-01 WITCHING HOUR (1)">
+                <span class="code">C-01</span><span class="nm">WITCHING HOUR</span><span class="pips" aria-hidden="true"><i></i><i></i><i></i></span>
+              </button>
+              <button type="button" class="opt" data-id="1" aria-pressed="false" aria-label="C-02 Calavera" title="C-02 CALAVERA (2)">
+                <span class="code">C-02</span><span class="nm">CALAVERA</span><span class="pips" aria-hidden="true"><i></i><i></i><i></i></span>
+              </button>
+              <button type="button" class="opt" data-id="2" aria-pressed="false" aria-label="C-03 Talisman" title="C-03 TALISMAN (3)">
+                <span class="code">C-03</span><span class="nm">TALISMAN</span><span class="pips" aria-hidden="true"><i></i><i></i><i></i></span>
+              </button>
+              <button type="button" class="opt" data-id="3" aria-pressed="false" aria-label="C-04 Hyakki" title="C-04 HYAKKI (4)">
+                <span class="code">C-04</span><span class="nm">HYAKKI</span><span class="pips" aria-hidden="true"><i></i><i></i><i></i></span>
+              </button>
+            </div>
+            <button type="button" class="key key-contest" id="btn-contest" aria-pressed="false" aria-label="Contest Mode: archetypes take turns" title="Contest Mode: archetypes take turns (C)">
+              <span class="led" aria-hidden="true"></span>
+              <span class="cap" aria-hidden="true">Contest</span>
+            </button>
+          </div>
+          <p class="entity-note" id="entity-note">Western Halloween: occult symbols and ghost-hunting EMF telemetry.</p>
+          <div class="state-row">
+            <span class="state-label">State</span>
+            <span class="state-meter" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="state-name" id="state-name">DORMANT</span>
+          </div>
+        </div>
+
         <div class="unit unit-tape">
-          <h2 class="plate">Tape counter</h2>
+          <h2 class="plate" data-ch="CH-04">Tape counter</h2>
           <div class="lcd now" id="now">
             <span class="now-label" id="now-label">NOW SUMMONING</span>
             <span class="now-title" id="now-title">silence</span>
@@ -100,7 +138,7 @@
       </div>
 
       <div class="unit unit-rack">
-        <h2 class="plate">Séance list <span class="count" id="count" aria-hidden="true"></span></h2>
+        <h2 class="plate" data-ch="CH-05">Séance list <span class="count" id="count" aria-hidden="true"></span></h2>
         <div class="rack-tools">
           <button type="button" class="key wide" id="btn-summon" aria-label="Summon a track: choose audio files">
             <span class="led" aria-hidden="true"></span>
@@ -118,14 +156,15 @@
 
       <p class="hint" id="hint">
         <kbd>Space</kbd> play/pause · <kbd>←</kbd><kbd>→</kbd> seek 5 s · <kbd>↑</kbd><kbd>↓</kbd> volume ·
-        <kbd>N</kbd>/<kbd>P</kbd> next/prev · <kbd>S</kbd> stop · <kbd>M</kbd> mute
+        <kbd>N</kbd>/<kbd>P</kbd> next/prev · <kbd>S</kbd> stop · <kbd>M</kbd> mute ·
+        <kbd>1</kbd>–<kbd>4</kbd> entity · <kbd>C</kbd> contest
       </p>
     </section>
   </main>
 
   <div class="drop" id="drop" aria-hidden="true">
     <div class="drop-frame">
-      <div class="drop-ghost"></div>
+      <div class="drop-reticle"></div>
       <p class="drop-title">Release to summon</p>
       <p class="drop-sub">Drop audio files anywhere</p>
     </div>

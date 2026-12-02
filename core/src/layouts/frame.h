@@ -3,16 +3,13 @@
 
 #include "analysis/bands.h"
 #include "analysis/scope.h"
+#include "costumes/contest.h"
+#include "dynamics/activation.h"
 #include "dynamics/afterimage.h"
+#include "render/geom.h"
+#include "render/text_format.h"
 
 namespace grwave {
-
-struct Rect {
-    float x, y, w, h;
-    float right() const { return x + w; }
-    float bottom() const { return y + h; }
-    Rect inset(float dx, float dy) const { return Rect{x + dx, y + dy, w - 2 * dx, h - 2 * dy}; }
-};
 
 struct Frame {
     const float* bands;      // kBandCount, 0..1
@@ -37,6 +34,11 @@ struct Frame {
     float position_s;
     float duration_s;
     float dpr;
+
+    const ActivationOut* act;   // shared activation result for this frame
+    const StageOut* stage;      // Contest Director output for this frame
+    float contest_period_s;
+    TextBuf* text_sink;         // tests: receives every pixel-font string drawn (nullable)
 };
 
 }  // namespace grwave

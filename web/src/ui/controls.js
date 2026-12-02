@@ -269,8 +269,14 @@ export class Controls {
     this.list.replaceChildren(frag);
     const n = items.length;
     this.count.textContent = `${n} ${n === 1 ? 'soul' : 'souls'}`;
-    this.btnExorcise.disabled = n <= 1;
-    if (currentEl && currentEl.scrollIntoView) currentEl.scrollIntoView({ block: 'nearest' });
+    this.btnExorcise.disabled = n <= p.playlist.permanentCount;
+    if (currentEl) {
+      // Scroll only the list itself; scrollIntoView() would also scroll the page past the face.
+      const lr = this.list.getBoundingClientRect();
+      const er = currentEl.getBoundingClientRect();
+      if (er.top < lr.top) this.list.scrollTop -= lr.top - er.top;
+      else if (er.bottom > lr.bottom) this.list.scrollTop += er.bottom - lr.bottom;
+    }
   }
 
   /** Per-frame: cheap, allocation-free unless the visible second changed. */

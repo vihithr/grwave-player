@@ -1,12 +1,15 @@
-// Draw list -> Canvas 2D painter (draw list protocol v1.x, design.md section 3).
+// Draw list -> Canvas 2D painter (draw list protocol v1.x; v1.1 adds POLYGON, DOTS, clips).
 //
-// - Unknown opcodes are skipped using argc, never fatal.
-// - Consecutive RECTs (and same-width LINEs) are batched into one path.
+// - Any minor version of major 1 is accepted. Unknown opcodes are skipped using argc.
+// - Consecutive RECTs (and same-width LINEs) are batched into one path; DOTS is one path.
 // - Primitives drawn while glow > 0 are mirrored into a quarter-resolution glow
 //   layer; that layer is blurred and composited once per frame.
+// - CLIP_RECT clips both the main and the glow canvas. CLIP_RESET lifts every open clip
+//   (clips nest by intersection); clips still open at frame end are lifted automatically.
+// - Joins are miter and caps are butt (hard telemetry look).
 // - Text y is the alphabetic baseline.
 
-import { DEFAULT_THEME_ID, getTheme, SLOT } from './themes.js';
+import { getPalette, SLOT } from './palettes.js';
 
 export const OP = Object.freeze({
   CLEAR: 0,
@@ -20,12 +23,17 @@ export const OP = Object.freeze({
   ARC: 8,
   TEXT: 9,
   LINEAR_GRADIENT_RECT: 10,
+  POLYGON: 11,
+  DOTS: 12,
+  CLIP_RECT: 13,
+  CLIP_RESET: 14,
 });
 
-// Minimum argc per opcode (POLYLINE: header only; points are checked separately).
-const MIN_ARGC = [1, 2, 1, 4, 5, 6, 5, 2, 6, 7, 7];
+// Minimum argc per opcode (POLYLINE / POLYGON / DOTS: header only; points are checked separately).
+const MIN_ARGC = [1, 2, 1, 4, 5, 6, 5, 2, 6, 7, 7, 1, 2, 4, 0];
 const SUPPORTED_MAJOR = 1;
 const GLOW_DIV = 4;
+const MAX_CLIP_DEPTH = 16;
 
 const FONT_MONO = 'ui-monospace, "Cascadia Mono", "SF Mono", Consolas, Menlo, "DejaVu Sans Mono", monospace';
 const FONT_DISPLAY = '"Bahnschrift", "DIN Alternate", "Franklin Gothic Medium", "Arial Narrow", Arial, sans-serif';
@@ -68,7 +76,7 @@ function gradientRect(ctx, x, y, w, h, top, bottom, alpha) {
 export class Painter {
   /**
    * @param {HTMLCanvasElement} canvas
-   * @param {{theme?: object, createCanvas?: () => any}} [opts]
+   * @param {{palette?: object, createCanvas?: () => any}} [opts]
    */
   constructor(canvas, opts = {}) {
     this.canvas = canvas;
@@ -76,7 +84,7 @@ export class Painter {
     const create = opts.createCanvas || (() => document.createElement('canvas'));
     this.glowCanvas = create();
     this.glowCtx = this.glowCanvas.getContext('2d');
-    this.theme = opts.theme || getTheme(DEFAULT_THEME_ID);
+    this.theme = opts.palette || getPalette();
 
     this.cssW = 1;
     this.cssH = 1;
@@ -98,6 +106,7 @@ export class Painter {
     this.batch = BATCH_NONE;
     this.batchLineWidth = 0;
     this.batchGlow = false;
+    this.clipDepth = 0;
 
     this.fontCache = new Map();
     this.strCache = new Map();
@@ -108,8 +117,8 @@ export class Painter {
     this.warnedVersion = false;
   }
 
-  setTheme(theme) {
-    this.theme = theme;
+  setPalette(palette) {
+    this.theme = palette;
     this.resize(this.cssW, this.cssH, this.pxW / this.cssW);
   }
 
@@ -206,6 +215,18 @@ export class Painter {
     this.batch = BATCH_NONE;
   }
 
+  /** Lift every open clip on both canvases (save/restore stay balanced). */
+  _unclip() {
+    if (this.clipDepth === 0) return;
+    while (this.clipDepth > 0) {
+      this.ctx.restore();
+      this.glowCtx.restore();
+      this.clipDepth--;
+    }
+    // restore() brings back the style captured at save time; re-apply the current one.
+    this._applyStyle();
+  }
+
   _begin(kind, lw) {
     if (this.batch === kind && (kind !== BATCH_LINE || this.batchLineWidth === lw)) return;
     this._flush();
@@ -235,7 +256,8 @@ export class Painter {
     const c = this.ctx;
     const g = this.glowCtx;
 
-    // Frame setup.
+    // Frame setup. A previous frame that threw mid-paint may have left clips open.
+    this._unclip();
     if (this.glowDirty) {
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, this.glowW, this.glowH);
@@ -246,10 +268,10 @@ export class Painter {
     c.globalCompositeOperation = 'source-over';
     c.textBaseline = 'alphabetic';
     g.textBaseline = 'alphabetic';
-    c.lineJoin = 'round';
-    g.lineJoin = 'round';
-    c.lineCap = 'round';
-    g.lineCap = 'round';
+    c.lineJoin = 'miter';
+    g.lineJoin = 'miter';
+    c.lineCap = 'butt';
+    g.lineCap = 'butt';
     this.slot = SLOT.INK;
     this.alpha = 1;
     this.glow = 0;
@@ -423,11 +445,74 @@ export class Painter {
           this._applyStyle();
           break;
         }
+        case OP.POLYGON: {
+          this._flush();
+          let n = list[a] | 0;
+          const avail = (argc - 1) >> 1;
+          if (n > avail) n = avail;
+          if (n < 3) { st.skipped++; break; }
+          const glowing = this.glow > 0;
+          c.beginPath();
+          c.moveTo(list[a + 1], list[a + 2]);
+          if (glowing) { g.beginPath(); g.moveTo(list[a + 1], list[a + 2]); }
+          for (let k = 1; k < n; k++) {
+            const px = list[a + 1 + k * 2], py = list[a + 2 + k * 2];
+            c.lineTo(px, py);
+            if (glowing) g.lineTo(px, py);
+          }
+          c.closePath();
+          c.fill('evenodd');
+          if (glowing) { g.closePath(); g.fill('evenodd'); this.glowDirty = true; }
+          break;
+        }
+        case OP.DOTS: {
+          this._flush();
+          const size = list[a];
+          let n = list[a + 1] | 0;
+          const avail = (argc - 2) >> 1;
+          if (n > avail) n = avail;
+          if (!(size > 0) || !Number.isFinite(size)) { st.skipped++; break; }
+          if (n < 1) break;
+          const half = size / 2;
+          const glowing = this.glow > 0;
+          c.beginPath();
+          if (glowing) g.beginPath();
+          for (let k = 0; k < n; k++) {
+            const px = list[a + 2 + k * 2] - half, py = list[a + 3 + k * 2] - half;
+            c.rect(px, py, size, size);
+            if (glowing) g.rect(px, py, size, size);
+          }
+          c.fill();
+          if (glowing) { g.fill(); this.glowDirty = true; }
+          break;
+        }
+        case OP.CLIP_RECT: {
+          this._flush();
+          if (this.clipDepth >= MAX_CLIP_DEPTH) { st.skipped++; break; }
+          let x = list[a], y = list[a + 1], w = list[a + 2], h = list[a + 3];
+          if (w < 0) { x += w; w = -w; }
+          if (h < 0) { y += h; h = -h; }
+          c.save();
+          g.save();
+          c.beginPath();
+          c.rect(x, y, w, h);
+          c.clip();
+          g.beginPath();
+          g.rect(x, y, w, h);
+          g.clip();
+          this.clipDepth++;
+          break;
+        }
+        case OP.CLIP_RESET:
+          this._flush();
+          this._unclip();
+          break;
         default:
           st.unknown++;
       }
     }
     this._flush();
+    this._unclip();
 
     if (this.glowDirty) {
       c.save();

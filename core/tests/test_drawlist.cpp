@@ -4,6 +4,7 @@
 
 #include "context.h"
 #include "render/drawlist.h"
+#include "render/theme_slots.h"
 #include "render/text_format.h"
 #include "test.h"
 #include "test_util.h"
@@ -43,21 +44,28 @@ ParseResult parse(const float* d, int len, const char* strings, int str_len) {
         GW_CHECK_MSG(table != -2, "unknown opcode %d at %d", op, i);
         if (table >= 0) {
             GW_CHECK_MSG(argc == table, "op %d argc %d != %d", op, argc, table);
-        } else {  // POLYLINE: line_width, n, then n points
+        } else if (op == grwave::kOpPolyline) {  // line_width, n, then n points
             GW_CHECK(argc >= 2);
             const int n = static_cast<int>(a[1]);
             GW_CHECK_MSG(argc == 2 + 2 * n, "polyline argc %d n %d", argc, n);
             GW_CHECK(n >= 2);
             ++r.polylines;
-        }
-        for (int k = 0; k < argc; ++k) GW_CHECK_MSG(std::isfinite(a[k]), "non-finite arg %d of op %d", k, op);
+        } else if (op == grwave::kOpPolygon) {  // n, then n points
+            GW_CHECK(argc >= 1);
+            const int n = static_cast<int>(a[0]);
+            GW_CHECK_MSG(argc == 1 + 2 * n && n >= 3, "polygon argc %d n %d", argc, n);
+        } else if (op == grwave::kOpDots) {  // size, n, then n points
+            GW_CHECK(argc >= 2);
+            const int n = static_cast<int>(a[1]);
+            GW_CHECK_MSG(argc == 2 + 2 * n && n >= 1 && a[0] > 0.0f, "dots argc %d n %d size %f", argc, n, a[0]);
+        }        for (int k = 0; k < argc; ++k) GW_CHECK_MSG(std::isfinite(a[k]), "non-finite arg %d of op %d", k, op);
         if (op == grwave::kOpSetColor || op == grwave::kOpClear) {
-            GW_CHECK(a[0] >= 0.0f && a[0] <= 10.0f && a[0] == std::floor(a[0]));
+            GW_CHECK(a[0] >= 0.0f && a[0] < grwave::kPaletteSlotCount && a[0] == std::floor(a[0]));
         }
         if (op == grwave::kOpSetColor) GW_CHECK(a[1] >= 0.0f && a[1] <= 1.0f);
         if (op == grwave::kOpSetGlow) GW_CHECK(a[0] >= 0.0f && a[0] <= 1.0f);
         if (op == grwave::kOpLinearGradientRect) {
-            GW_CHECK(a[4] >= 0.0f && a[4] <= 10.0f && a[5] >= 0.0f && a[5] <= 10.0f);
+            GW_CHECK(a[4] >= 0.0f && a[4] < grwave::kPaletteSlotCount && a[5] >= 0.0f && a[5] < grwave::kPaletteSlotCount);
             GW_CHECK(a[6] >= 0.0f && a[6] <= 1.0f);
         }
         if (op == grwave::kOpText) {
@@ -107,35 +115,50 @@ GW_TEST(drawlist_valid_across_viewports_and_states) {
                 GW_CHECK(r.records >= 1);
                 GW_CHECK(ctx->drawlist.overflow_count() == 0);
                 if (vp.w >= 360.0f && i == 29) {
-                    GW_CHECK(r.texts > 0);
+                    GW_CHECK(r.ops_seen[grwave::kOpDots] > 0);   // pixel-font HUD
                     GW_CHECK(r.polylines >= 2);  // two live scope traces at least
                 }
             }
-            GW_CHECK_MSG(grwave_drawlist_length(ctx) < 64 * 1024, "len %d", grwave_drawlist_length(ctx));
+            GW_CHECK_MSG(grwave_drawlist_length(ctx) < grwave::kDrawListCapacity, "len %d", grwave_drawlist_length(ctx));
             grwave_destroy(ctx);
         }
     }
 }
 
-GW_TEST(console_text_content) {
+GW_TEST(telemetry_text_content) {
     grwave_ctx* ctx = grwave_create(48000, 2048);
+    static char sink_buf[8192];
+    grwave::TextBuf sink{sink_buf, 8191, 0};
+    ctx->text_sink = &sink;
+    auto has = [&](const char* s) {
+        sink_buf[sink.len] = '\0';
+        return std::strstr(sink_buf, s) != nullptr;
+    };
     grwave_set_viewport(ctx, 1280.0f, 720.0f, 1.0f);
     grwave_set_track_info(ctx, "Crypt Lullaby", 133.0f, 296.0f);
+    sink.len = 0;
     grwave_frame(ctx, 1.0f / 60.0f, 1);
-    GW_CHECK(strings_contain(ctx, "GR\xCA\xB7" "AVE \xC2\xB7 HAUNTED AUDIO CONSOLE"));
-    GW_CHECK(strings_contain(ctx, "NOW SUMMONING: Crypt Lullaby"));
-    GW_CHECK(strings_contain(ctx, "02:13 / 04:56"));
-    GW_CHECK(strings_contain(ctx, "PWR"));
-    GW_CHECK(strings_contain(ctx, "SIGNAL"));
-    // Narrow viewport still carries header, readout and both meters.
-    grwave_set_viewport(ctx, 360.0f, 640.0f, 2.0f);
+    GW_CHECK(has("GR`AVE"));
+    GW_CHECK(has("TELEMETRY"));
+    GW_CHECK(has("[C-01] WITCHING HOUR // WESTERN OCCULT"));
+    GW_CHECK(has("STATE {}}} DORMANT"));
+    GW_CHECK(has("MANUAL"));
+    GW_CHECK(has("NOW SUMMONING"));
+    GW_CHECK(has("02:13 / 04:56"));
+    GW_CHECK(has("PWR"));
+    GW_CHECK(has("SIGNAL"));
+    GW_CHECK(strings_contain(ctx, "Crypt Lullaby"));
+    // Narrow viewport still carries the header, the readout and both dials.
+    grwave_set_viewport(ctx, 360.0f, 450.0f, 2.0f);
+    sink.len = 0;
     grwave_frame(ctx, 1.0f / 60.0f, 1);
-    GW_CHECK(strings_contain(ctx, "HAUNTED AUDIO CONSOLE"));
-    GW_CHECK(strings_contain(ctx, "NOW SUMMONING: Crypt"));
-    GW_CHECK(strings_contain(ctx, "02:13 / 04:56"));
+    GW_CHECK(has("[C-01]"));
+    GW_CHECK(has("STATE"));
+    GW_CHECK(has("LEVEL L"));
+    GW_CHECK(has("02:13 / 04:56"));
+    ctx->text_sink = nullptr;
     grwave_destroy(ctx);
 }
-
 GW_TEST(drawlist_overflow_truncates_and_counts) {
     grwave::DrawList dl(64, 16);
     dl.begin();

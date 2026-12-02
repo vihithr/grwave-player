@@ -51,6 +51,23 @@ void TextBuf::append_fixed1(float v) {
     append_uint(tenths % 10, 1);
 }
 
+void TextBuf::append_fixed2(float v) {
+    if (!(v == v)) v = 0.0f;
+    if (v < 0.0f) { append("-"); v = -v; }
+    if (v > 1e6f) v = 1e6f;
+    const unsigned hundredths = static_cast<unsigned>(v * 100.0f + 0.5f);
+    append_uint(hundredths / 100, 1);
+    append(".");
+    append_uint(hundredths % 100, 2);
+}
+
+void TextBuf::append_hex(unsigned v, int digits) {
+    static const char kHex[] = "0123456789ABCDEF";
+    if (digits < 1) digits = 1;
+    if (digits > 8) digits = 8;
+    for (int i = digits - 1; i >= 0 && len < cap; --i) data[len++] = kHex[(v >> (4 * i)) & 0xF];
+}
+
 void TextBuf::append_utf8_clipped(const char* s, int n, int max_cp) {
     if (!s || n <= 0 || max_cp <= 0) return;
     if (utf8_codepoints(s, n) <= max_cp) {

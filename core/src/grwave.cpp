@@ -4,7 +4,7 @@
 #include <new>
 
 #include "context.h"
-#include "layouts/console.h"
+#include "layouts/telemetry.h"
 #include "layouts/frame.h"
 
 using namespace grwave;
@@ -73,6 +73,8 @@ void grwave_set_param(grwave_ctx* ctx, int id, float v) {
         case kParamDbFloor: p.db_floor = v > -12.0f ? -12.0f : (v < -160.0f ? -160.0f : v); break;
         case kParamReducedMotion: p.reduced_motion = v != 0.0f; break;
         case kParamTime: ctx->time_s = v; break;
+        case kParamContestMode: ctx->contest.set_mode(v != 0.0f); break;
+        case kParamContestPeriod: ctx->contest.set_period(v); break;
         default: break;
     }
 }
@@ -101,6 +103,15 @@ void grwave_reset(grwave_ctx* ctx) {
     ctx->afterimage.reset();
     for (float& t : ctx->targets) t = 0.0f;
     ctx->raw = RawLevels{};
+    ctx->activation.reset();
+    ctx->contest.reset();
+    ctx->publish_outputs();
+}
+
+void grwave_set_archetype(grwave_ctx* ctx, int id) {
+    if (!ctx) return;
+    ctx->contest.pick(id, ctx->params.reduced_motion);
+    ctx->publish_outputs();
 }
 
 void grwave_frame(grwave_ctx* ctx, float dt, int state) {
@@ -120,6 +131,12 @@ void grwave_frame(grwave_ctx* ctx, float dt, int state) {
     ctx->afterimage.step(ctx->ballistics.bands(), dt, p.ghost_interval_s, p.ghost_life_s, !p.reduced_motion);
 
     const float* lv = ctx->ballistics.levels();
+    const bool playing = state == 1;
+    if (state == 0) ctx->activation.reset();   // stopped: snap to DORMANT, clear every envelope
+    else ctx->activation.step(ctx->ballistics.bands(), lv, dt, playing, p.reduced_motion, p.act);
+    const ActivationOut& ao = ctx->activation.out();
+    ctx->contest.step(dt, ao.onset, ao.energy, playing, p.reduced_motion, p.contest);
+    ctx->publish_outputs();
     const float signal_unit = db_to_unit(p.signal_lamp_db, p.level_db_floor);
 
     Frame f;
@@ -145,10 +162,14 @@ void grwave_frame(grwave_ctx* ctx, float dt, int state) {
     f.position_s = ctx->position_s;
     f.duration_s = ctx->duration_s;
     f.dpr = ctx->dpr;
+    f.act = &ctx->activation.out();
+    f.stage = &ctx->contest.out();
+    f.contest_period_s = ctx->contest.period();
+    f.text_sink = ctx->text_sink;
 
     DrawList& dl = ctx->drawlist;
     dl.begin();
-    console::build(dl, f, Rect{0.0f, 0.0f, ctx->view_w, ctx->view_h});
+    telemetry::build(dl, f, Rect{0.0f, 0.0f, ctx->view_w, ctx->view_h});
     dl.end();
 }
 
@@ -160,5 +181,7 @@ int grwave_strings_length(grwave_ctx* ctx) { return ctx ? ctx->drawlist.strings_
 const float* grwave_bands(grwave_ctx* ctx) { return ctx ? ctx->ballistics.bands() : nullptr; }
 const float* grwave_band_peaks(grwave_ctx* ctx) { return ctx ? ctx->ballistics.peaks() : nullptr; }
 const float* grwave_levels(grwave_ctx* ctx) { return ctx ? ctx->ballistics.levels() : nullptr; }
+const float* grwave_activation(grwave_ctx* ctx) { return ctx ? ctx->act_abi : nullptr; }
+const float* grwave_stage(grwave_ctx* ctx) { return ctx ? ctx->stage_abi : nullptr; }
 
 }  // extern "C"

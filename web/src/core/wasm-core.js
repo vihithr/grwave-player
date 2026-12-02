@@ -7,13 +7,28 @@
 //   setSampleRate(sr), setViewport(w, h, dpr), setLayout(id), setParam(id, v)
 //   setTrackInfo(title, pos, dur), reset(), frame(dt, state)
 //   bands(), peaks(), levels()   Float32Array views
+//   hasV2                        true when the module exports the ABI v2 archetype/activation calls
+//   setArchetype(id), setContest(on, periodS)
+//   activation()  [state 0..3, reveal, surge, drive, energy, onset, hi_density, width]
+//   stage()       [archetype, prev, transition_t, mode, turn_elapsed_s]
 //   destroy()
+//
+// ABI v2 calls are feature-detected: on an ABI v1 module they are no-ops and activation() /
+// stage() return the idle values (DORMANT, archetype 0, manual).
 
 export const WINDOW_SIZE = 2048;
+export const PARAM_CONTEST_MODE = 7;
+export const PARAM_CONTEST_PERIOD = 8;
 const TITLE_CAP = 256;
-const DRAW_CAP_FLOATS = 65536;
+const DRAW_CAP_FLOATS = 131072;
 const STRINGS_CAP = 8192;
 const BAND_COUNT = 43;
+const ACTIVATION_FLOATS = 8;
+const STAGE_FLOATS = 5;
+
+// Shared idle values for cores without ABI v2. Never written.
+const IDLE_ACTIVATION = new Float32Array(ACTIVATION_FLOATS);
+const IDLE_STAGE = new Float32Array([0, 0, 1, 0, 0]);
 
 export async function loadWasmCore({
   sampleRate = 44100,
@@ -44,9 +59,12 @@ export class WasmCore {
     this.sampleRate = 0;
     this.m = m;
     this.ctx = 0;
+    this.hasV2 = typeof m._grwave_set_archetype === 'function'
+      && typeof m._grwave_activation === 'function'
+      && typeof m._grwave_stage === 'function';
     this.titlePtr = m._malloc(TITLE_CAP);
     this._title = null;
-    this._cfg = { w: 640, h: 360, dpr: 1, layout: 0, params: [] };
+    this._cfg = { w: 640, h: 360, dpr: 1, layout: 0, params: [], archetype: 0 };
     this._views = {};
     this.drawList = new Float32Array(0);
     this.drawLength = 0;
@@ -77,6 +95,7 @@ export class WasmCore {
     for (let id = 0; id < c.params.length; id++) {
       if (c.params[id] !== undefined) m._grwave_set_param(this.ctx, id, c.params[id]);
     }
+    if (this.hasV2) m._grwave_set_archetype(this.ctx, c.archetype);
     this._title = null;
   }
 
@@ -100,6 +119,32 @@ export class WasmCore {
   setParam(id, value) {
     this._cfg.params[id] = value;
     this.m._grwave_set_param(this.ctx, id, value);
+  }
+
+  /** Manual archetype pick, id 0..3. No-op on an ABI v1 module. */
+  setArchetype(id) {
+    const v = id | 0;
+    this._cfg.archetype = v < 0 ? 0 : v > 3 ? 3 : v;
+    if (this.hasV2) this.m._grwave_set_archetype(this.ctx, this._cfg.archetype);
+  }
+
+  /** Contest Mode on/off with the turn period in seconds. No-op on an ABI v1 module. */
+  setContest(on, periodS = 32) {
+    if (!this.hasV2) return;
+    this.setParam(PARAM_CONTEST_PERIOD, periodS);
+    this.setParam(PARAM_CONTEST_MODE, on ? 1 : 0);
+  }
+
+  /** [state, reveal, surge, drive, energy, onset, hi_density, width]; valid until the next frame(). */
+  activation() {
+    if (!this.hasV2) return IDLE_ACTIVATION;
+    return this._view('activation', this.m._grwave_activation(this.ctx), ACTIVATION_FLOATS);
+  }
+
+  /** [archetype, prev, transition_t, mode, turn_elapsed_s]; valid until the next frame(). */
+  stage() {
+    if (!this.hasV2) return IDLE_STAGE;
+    return this._view('stage', this.m._grwave_stage(this.ctx), STAGE_FLOATS);
   }
 
   setTrackInfo(title, positionS, durationS) {

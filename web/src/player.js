@@ -182,7 +182,7 @@ export class Player {
 
   /** "Exorcise": drop every imported file, keep the demo. */
   exorcise() {
-    if (this.index !== 0) {
+    if (this.current?.kind !== 'demo') {
       this._token++;
       this.loading = false;
       this.engine.unload();
