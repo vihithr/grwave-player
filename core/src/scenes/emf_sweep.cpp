@@ -3,6 +3,9 @@
 // Feature -> visual: band index -> blip bearing (43 bands round the disc); band value -> blip
 // distance from the centre (distance = value * radius, data never lies); rms -> sweep speed;
 // beat -> a contact ping ringing out from the strongest return.
+// Phase 2c: with the tempo locked the sweep makes one revolution per bar (phase-pulled onto the bar, no
+// jumps), the ping also fires on each low_hit rise, the rim steps 1 -> 3 px on the hit; pause freezes the
+// sweep and the phosphor, seek clears the phosphor and pings and keeps the bearing.
 // States: DORMANT a small clinical scope in the data colour; AWAKE accent seeps into the bearing
 // ring; MANIFEST the disc opens, strong returns show the archetype cap glyph, the archetype corner
 // glyph marks the four cardinal points; POSSESSED the archetype emblem surfaces at the centre as a
@@ -15,6 +18,7 @@
 #include "render/shapes.h"
 #include "render/theme_slots.h"
 #include "scenes/scene.h"
+#include "scenes/scene_kit.h"
 
 namespace grwave {
 
@@ -46,6 +50,10 @@ struct State {
     float t;
     float last_bearing_deg;
     int pings_total;
+    int prev_beat;
+    int locked;
+    float prev_hit;
+    float last_ping;
 };
 static_assert(sizeof(State) <= kSceneMemBytes, "EMF SWEEP state exceeds scene memory");
 
@@ -71,18 +79,35 @@ void reset(void* mem) {
     State* s = static_cast<State*>(mem);
     std::memset(s, 0, sizeof(State));
     s->rps = 0.15f;
+    s->prev_beat = -1;
+    s->last_ping = -10.0f;
     for (auto& row : s->paint)
         for (Paint& p : row) p.t = -100.0f;
 }
 
 const Paint& latest(const State& s, int b) { return s.paint[b][(s.pn[b] + kPaints - 1) % kPaints]; }
 
-void advance(State& s, const Frame& fr, const Features& ft, float dt) {
+void advance(State& s, const Frame& fr, const Features& ft, const kit::Music& mu) {
+    if (mu.jumped) {   // seek: drop the phosphor and the pings, keep the sweep bearing
+        for (auto& row : s.paint)
+            for (Paint& p : row) p.t = -100.0f;
+        for (Ping& pg : s.ping) pg.live = 0;
+    }
+    const float dt = mu.dt;
+    s.locked = mu.locked ? 1 : 0;
     if (!(dt > 0.0f)) return;
     s.t += dt;
     const float rms = 0.5f * (unit(ft.rms_l) + unit(ft.rms_r));
-    const float target = fr.reduced_motion ? 0.05f : 0.10f + 0.65f * rms;
-    s.rps += (target - s.rps) * (1.0f - std::exp(-dt / 0.5f));
+    float target = fr.reduced_motion ? 0.05f : 0.10f + 0.65f * rms;
+    if (mu.locked) {   // one revolution per bar; pulled onto the bar phase without jumping
+        target = mu.bpm / 240.0f;
+        if (fr.reduced_motion) target *= 0.5f;
+        float err = kTau * mu.bar_phase - s.sweep;
+        err = std::fmod(err + 3.0f * kPi, kTau) - kPi;
+        if (!fr.reduced_motion) target += err / kTau * 0.8f;
+    }
+    s.rps += (target - s.rps) * (1.0f - std::exp(-dt / (mu.locked ? 0.15f : 0.5f)));
+    if (s.rps < 0.02f) s.rps = 0.02f;
     const float prev = s.sweep;
     float next = prev + kTau * s.rps * dt;
     const bool wrap = next >= kTau;
@@ -98,7 +123,10 @@ void advance(State& s, const Frame& fr, const Features& ft, float dt) {
     }
     s.sweep = next;
 
-    if (ft.beat && fr.bands) {
+    const bool hit_edge = mu.hit > kit::kHitOn && s.prev_hit <= kit::kHitOn;
+    s.prev_hit = mu.hit;
+    if ((ft.beat || hit_edge) && fr.bands && s.t - s.last_ping > 0.12f) {
+        s.last_ping = s.t;
         int best = 0;
         for (int b = 1; b < kBandCount; ++b)
             if (fr.bands[b] > fr.bands[best]) best = b;
@@ -126,7 +154,8 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     const Rect B = c.body;
     const float u = c.u;
     if (!(B.w > 8.0f && B.h > 8.0f) || !k.a) return;
-    advance(s, fr, ft, c.dt);
+    const kit::Music mu = kit::read(fr, c.dt, &s.prev_beat);
+    advance(s, fr, ft, mu);
 
     const float hair = k.hair;
     const float glow = 0.3f * k.r2 + 0.7f * k.surge;
@@ -153,7 +182,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     dl.line(cx - R, cy, cx + R, cy, hair);
     dl.line(cx, cy - R, cx, cy + R, hair);
     k.color(dl, kSlotInkDim, 0.8f);
-    dl.arc(cx, cy, R, 0.0f, kTau, lw);
+    dl.arc(cx, cy, R, 0.0f, kTau, maxf(lw, kit::kick_width(unit(ft.low_hit), hair, u)));   // rim kicks 1 -> 3 px
     // range labels: ring = band value 0.25 / 0.50 / 0.75
     k.color(dl, kSlotHudDim, 0.8f);
     for (int i = 1; i <= 3; ++i) {
@@ -360,7 +389,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     Line r;
     r.t.append("SWEEP ");
     r.t.append_fixed2(s.rps);
-    r.t.append(" RPS  PINGS ");
+    r.t.append(s.locked ? " RPS 1/BAR  PINGS " : " RPS  PINGS ");
     r.t.append_uint(static_cast<unsigned>(s.pings_total % 1000), 3);
     k.color(dl, kSlotHudDim, 1.0f);
     pixel_font::draw(dl, B.right() - 8.0f * u, ry, px, r.str(), kAlignRight, 1.0f, fr.text_sink);

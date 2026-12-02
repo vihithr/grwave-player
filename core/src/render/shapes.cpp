@@ -78,5 +78,37 @@ void hairline_grid(DrawList& dl, Rect r, int cols, int rows, float lw) {
     }
 }
 
+unsigned seven_seg_mask(int digit) {
+    // Standard segment table, bits a..g = 0..6 (a top, b top-right, c bottom-right, d bottom,
+    // e bottom-left, f top-left, g middle).
+    static const unsigned char kSeg[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+    return digit >= 0 && digit <= 9 ? kSeg[digit] : 0x40u;   // out of range: a dash
+}
+
+// Adapted from the author's prior MIT project (see README Provenance): 7-segment digit with ghost
+// segments, re-drawn as hard rects with a one-thickness gap at the joints.
+void seven_seg(DrawList& dl, float x, float y, float w, float h, float t, int digit, bool lit) {
+    const unsigned m = seven_seg_mask(digit);
+    const float g = 0.3f * t;              // joint gap
+    const float hh = 0.5f * h;
+    const float up0 = y + t + g, up1 = y + hh - 0.5f * t - g;            // upper verticals
+    const float lo0 = y + hh + 0.5f * t + g, lo1 = y + h - t - g;        // lower verticals
+    const float hx = x + t + g, hw = w - 2.0f * (t + g);
+    struct Seg { float x, y, w, h; };
+    const Seg s[7] = {
+        {hx, y, hw, t},                          // a
+        {x + w - t, up0, t, up1 - up0},          // b
+        {x + w - t, lo0, t, lo1 - lo0},          // c
+        {hx, y + h - t, hw, t},                  // d
+        {x, lo0, t, lo1 - lo0},                  // e
+        {x, up0, t, up1 - up0},                  // f
+        {hx, y + hh - 0.5f * t, hw, t},          // g
+    };
+    for (int i = 0; i < 7; ++i) {
+        if (((m >> i) & 1u) != (lit ? 1u : 0u)) continue;
+        dl.rect(s[i].x, s[i].y, s[i].w, s[i].h);
+    }
+}
+
 }  // namespace shapes
 }  // namespace grwave

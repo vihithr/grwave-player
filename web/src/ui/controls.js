@@ -29,7 +29,6 @@ export class Controls {
     this.volume = $('volume');
     this.volReadout = $('vol-readout');
     this.seek = $('seek');
-    this.time = $('time');
     this.nowTitle = $('now-title');
     this.nowLabel = $('now-label');
     this.list = $('playlist');
@@ -72,7 +71,7 @@ export class Controls {
       this._seeking = true;
       this._paintSeek(this.seek.valueAsNumber);
       const dur = p.engine.duration;
-      this.time.textContent = `${formatTime((this.seek.valueAsNumber / SEEK_STEPS) * dur)} / ${formatTime(dur)}`;
+      this.seek.setAttribute('aria-valuetext', `${formatTime((this.seek.valueAsNumber / SEEK_STEPS) * dur)} of ${formatTime(dur)}`);
       this._lastSecKey = -1;
     });
     this.seek.addEventListener('change', () => {
@@ -285,7 +284,6 @@ export class Controls {
     const secKey = Math.floor(position) * 100000 + Math.floor(duration);
     if (secKey !== this._lastSecKey && !this._seeking) {
       this._lastSecKey = secKey;
-      this.time.textContent = `${formatTime(position)} / ${duration > 0 ? formatTime(duration) : '--:--'}`;
       if (duration > 0) {
         this.seek.setAttribute('aria-valuetext', `${formatTime(position)} of ${formatTime(duration)}`);
       }

@@ -39,7 +39,11 @@ set(GRWAVE_CORE_SOURCES
   core/src/costumes/forms_rail.cpp
   core/src/costumes/forms_field.cpp
   core/src/analysis/features.cpp
+  core/src/analysis/tempo.cpp
   core/src/layouts/stage.cpp
+  core/src/layouts/face.cpp
+  core/src/costumes/forms_wing.cpp
+  core/src/costumes/forms_bay.cpp
   core/src/show/director.cpp
 )
 # Scenes: one file per scene plus the registry (weak placeholders keep the link green while

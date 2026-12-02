@@ -1,5 +1,12 @@
 // Audio features (visual-design.md §8). One pass over the bands and the raw window per frame;
 // every follower is integrated with dt, so the values do not depend on the frame rate.
+//
+// Phase 2c adds the envelope bus, per-channel envelopes, clip latch, XY gain, tempo, phrase lift, tail,
+// short-term loudness and the transport rules (pause decay, seek clear). The envelope bus and the
+// per-channel meters are adapted from the author's prior MIT project (see README Provenance):
+// "rise over a slower floor plus rise since a moment ago", attack/release pairs in milliseconds,
+// the 0.8 s hold and 0.55 /s fall of the peak tick and the 1 s clip latch. The bands are GRʷAVE's own
+// (Hz ranges, not indices); the tempo tracker and the loudness filters are new work.
 #include "analysis/features.h"
 
 #include <cmath>
@@ -13,6 +20,9 @@ float sane01(float v) { return std::isfinite(v) ? (v > 0.0f ? (v < 1.0f ? v : 1.
 float clamp_(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 float follow(float dt, float tau) { return tau > 1e-4f ? 1.0f - std::exp(-dt / tau) : 1.0f; }
 void ease(float& v, float target, float dt, float tau) { v += (target - v) * follow(dt, tau); }
+// Attack when the target is above the value, release when below.
+void ease2(float& v, float target, float dt, float atk, float rel) { ease(v, target, dt, target > v ? atk : rel); }
+float pos0(float v) { return v > 0.0f ? v : 0.0f; }
 
 // Tunables (kept local: no UI exposes them yet).
 constexpr int kOnsetBandHi = 7;          // bands 0..7: ~30-120 Hz
@@ -30,6 +40,20 @@ constexpr float kLoudAvgS = 12.0f;
 constexpr float kLoudRelGain = 3.0f;
 constexpr float kQuietEnergy = 0.06f;    // same threshold the Contest Director uses
 
+// Phase 2c
+constexpr float kHitHiHz = 120.0f;       // low_hit source: bands centred below this
+constexpr float kRestTau = 0.16f;        // pause: everything decays to rest with this time constant
+constexpr float kMeterWindow = 1024;     // newest samples per channel meter (~21-23 ms)
+constexpr float kMeterLoDb = -54.0f;     // channel meter: -54 dB -> 0 ...
+constexpr float kMeterHiDb = -6.0f;      // ... -6 dB -> 1 (ordinary music rides 0.5..0.85)
+constexpr float kHitRef = 0.15f;         // smallest reference a hit is scaled against
+constexpr float kRefReleaseS = 10.0f;
+constexpr float kTailS = 1.5f;
+constexpr float kLiftFastS = 2.0f;
+constexpr float kLiftSlowS = 6.0f;
+constexpr float kLiftSpanDb = 3.0f;      // +-3 dB between the 2 s and 6 s loudness = full lift / drop
+constexpr float kPi = 3.14159265358979f;
+
 }  // namespace
 
 void features_reset(Features& f) {
@@ -38,6 +62,56 @@ void features_reset(Features& f) {
     f.band = band;
     f.corr = 1.0f;
     f.loud_rel = 0.5f;
+    f.xy_gain = 1.0f;
+    f.phrase_lift = 0.5f;
+    f.tail = 1.0f;
+    f.lu_short = -70.0f;
+}
+
+void FeatureExtractor::set_sample_rate(int sr) {
+    if (sr < 8000 || sr > 768000) sr = 48000;
+    if (sr == sample_rate_) return;
+    sample_rate_ = sr;
+    // ITU-R BS.1770 K-weighting (stage 1 high shelf, stage 2 high pass), designed for any rate.
+    const double fs = static_cast<double>(sr);
+    {
+        const double f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
+        const double K = std::tan(kPi * f0 / fs);
+        const double Vh = std::pow(10.0, G / 20.0), Vb = std::pow(Vh, 0.4996667741545416);
+        const double a0 = 1.0 + K / Q + K * K;
+        shelf_.b0 = (Vh + Vb * K / Q + K * K) / a0;
+        shelf_.b1 = 2.0 * (K * K - Vh) / a0;
+        shelf_.b2 = (Vh - Vb * K / Q + K * K) / a0;
+        shelf_.a1 = 2.0 * (K * K - 1.0) / a0;
+        shelf_.a2 = (1.0 - K / Q + K * K) / a0;
+    }
+    {
+        const double f0 = 38.13547087602444, Q = 0.5003270373238773;
+        const double K = std::tan(kPi * f0 / fs);
+        const double a0 = 1.0 + K / Q + K * K;
+        hpf_.b0 = 1.0;
+        hpf_.b1 = -2.0;
+        hpf_.b2 = 1.0;
+        hpf_.a1 = 2.0 * (K * K - 1.0) / a0;
+        hpf_.a2 = (1.0 - K / Q + K * K) / a0;
+    }
+}
+
+// Mean square of the K-weighted window (the filters restart each frame; the first samples are skipped).
+double FeatureExtractor::k_weighted_ms(const float* x, int n) const {
+    double s1 = 0, s2 = 0, h1 = 0, h2 = 0, acc = 0;
+    const int skip = n >= 1024 ? 256 : 0;
+    for (int i = 0; i < n; ++i) {
+        const double v = static_cast<double>(sane(x[i]));
+        const double y = shelf_.b0 * v + s1;
+        s1 = shelf_.b1 * v - shelf_.a1 * y + s2;
+        s2 = shelf_.b2 * v - shelf_.a2 * y;
+        const double z = hpf_.b0 * y + h1;
+        h1 = hpf_.b1 * y - hpf_.a1 * z + h2;
+        h2 = hpf_.b2 * y - hpf_.a2 * z;
+        if (i >= skip) acc += z * z;
+    }
+    return n > skip ? acc / (n - skip) : 0.0;
 }
 
 void FeatureExtractor::reset(Features& out) {
@@ -46,14 +120,54 @@ void FeatureExtractor::reset(Features& out) {
     energy_avg_ = 0.0f;
     avg_init_ = false;
     primed_ = false;
+    hprimed_ = false;
+    ref_hit_ = ref_mid_ = ref_spark_ = 0.0f;
+    lo_avg_ = 0.0f;
+    lo_avg_init_ = false;
+    low_mid_ = mid_floor_ = mid_mid_ = high_floor_ = high_mid_ = 0.0f;
+    peak_[0] = LinearPeak{};
+    peak_[1] = LinearPeak{};
+    clip_t_[0] = clip_t_[1] = 0.0f;
+    since_hit_ = 99.0f;
+    ms_fast_ = ms_slow_ = ms_short_ = 0.0f;
+    ms_init_ = false;
+    pos_seen_ = false;
+    last_pos_ = 0.0f;
+    tempo_.reset();
     features_reset(out);
 }
 
+// Seek / discontinuity: drop every envelope and history, keep the track's long-term loudness average.
+void FeatureExtractor::clear_for_jump(Features& out) {
+    const float ea = energy_avg_;
+    const bool ai = avg_init_;
+    const float lp = last_pos_;
+    reset(out);
+    energy_avg_ = ea;
+    avg_init_ = ai;
+    last_pos_ = lp;
+    pos_seen_ = true;
+}
+
 void FeatureExtractor::step(const float* bands, const float* levels, const float* l, const float* r, int n,
-                            const float* edges_hz, float dt, bool playing, Features& o) {
+                            const float* edges_hz, float dt, bool playing, Features& o, float position_s) {
     if (!(dt >= 0.0f)) dt = 0.0f;
     if (dt > 0.25f) dt = 0.25f;
+    if (sample_rate_ == 0) set_sample_rate(48000);
+
+    // ---- transport: seek detection from the playhead (only while playing, so a seek made while paused
+    // is seen on the first playing frame)
+    bool jumped = false;
+    if (playing && position_s >= 0.0f && std::isfinite(position_s)) {
+        if (pos_seen_ && (position_s + 0.1f < last_pos_ || position_s - last_pos_ > 1.0f)) jumped = true;
+        last_pos_ = position_s;
+        pos_seen_ = true;
+    }
+    if (jumped) clear_for_jump(o);
+    o.jumped = jumped;
+    o.playing = playing;
     o.band = bands;
+    const float rest = std::exp(-dt / kRestTau);   // pause decay factor for this frame
 
     // ---- levels
     o.rms_l = levels ? sane01(levels[0]) : 0.0f;
@@ -68,12 +182,18 @@ void FeatureExtractor::step(const float* bands, const float* levels, const float
     float wsum = 0.0f, bsum = 0.0f;
     float rise_lo = 0.0f;
     float flux = 0.0f;
+    float hit_sum = 0.0f;
+    int hit_cnt = 0;
     for (int b = 0; b < kBandCount; ++b) {
         const float v = bands ? sane01(bands[b]) : 0.0f;
         const float hz = edges_hz ? std::sqrt(edges_hz[b] * edges_hz[b + 1]) : 1000.0f;
         const int k = hz < 250.0f ? 0 : (hz < 4000.0f ? 1 : 2);
         sum[k] += v;
         ++cnt[k];
+        if (hz < kHitHiHz) {
+            hit_sum += v;
+            ++hit_cnt;
+        }
         wsum += v * static_cast<float>(b);
         bsum += v;
         if (b <= kOnsetBandHi) rise_lo += v;
@@ -112,9 +232,11 @@ void FeatureExtractor::step(const float* bands, const float* levels, const float
         onset_refr_ = kBeatRefractoryS;
     }
 
-    // ---- raw window: crest, correlation, width, pan
-    double sl = 0, sr = 0, slr = 0, sm = 0, ss = 0;
-    float pk = 0.0f;
+    // ---- raw window: crest, correlation, width, pan, channel meters, clip latch, XY peak
+    double sl = 0, sr = 0, slr = 0, sm = 0, ss = 0, ml = 0, mr = 0;
+    float pk = 0.0f, pk_xy = 0.0f;
+    bool clip[2] = {false, false};
+    const int meter_from = n > static_cast<int>(kMeterWindow) ? n - static_cast<int>(kMeterWindow) : 0;
     if (playing && l && r && n > 0) {
         for (int i = 0; i < n; ++i) {
             const float a = sane(l[i]), b = sane(r[i]);
@@ -124,8 +246,18 @@ void FeatureExtractor::step(const float* bands, const float* levels, const float
             const float m = 0.5f * (a + b), s = 0.5f * (a - b);
             sm += static_cast<double>(m) * m;
             ss += static_cast<double>(s) * s;
-            const float am = std::fabs(a) > std::fabs(b) ? std::fabs(a) : std::fabs(b);
+            const float aa = std::fabs(a), ab = std::fabs(b);
+            const float am = aa > ab ? aa : ab;
             if (am > pk) pk = am;
+            if (aa >= 0.999f) clip[0] = true;
+            if (ab >= 0.999f) clip[1] = true;
+            const float px = std::fabs((a - b) * 0.92f), py = std::fabs((a + b) * 0.72f);
+            if (px > pk_xy) pk_xy = px;
+            if (py > pk_xy) pk_xy = py;
+            if (i >= meter_from) {
+                ml += static_cast<double>(a) * a;
+                mr += static_cast<double>(b) * b;
+            }
         }
     }
     const double tot = sl + sr;
@@ -159,6 +291,132 @@ void FeatureExtractor::step(const float* bands, const float* levels, const float
     const float rel_t = avg_init_ ? clamp_(0.5f + (energy - energy_avg_) * kLoudRelGain, 0.0f, 1.0f) : 0.5f;
     ease(o.loud_rel, rel_t, dt, 0.1f);
     o.quiet_s = energy < kQuietEnergy ? o.quiet_s + dt : 0.0f;
+
+    // ================= Phase 2c =================
+
+    // ---- envelope bus: rise over a slower floor plus rise over a ~60 ms follower (frame-rate independent)
+    const float hit_src = hit_cnt ? hit_sum / static_cast<float>(hit_cnt) : 0.0f;
+    if (!hprimed_) {
+        o.low_floor = low_mid_ = hit_src;
+        mid_floor_ = mid_mid_ = mi_t;
+        high_floor_ = high_mid_ = hi_t;
+        hprimed_ = true;
+    }
+    float hit_t = 0.0f;       // instantaneous low hit 0..1, track-scaled (feeds tail)
+    float hit_tempo = 0.0f;   // unscaled hit for the tempo tracker: scaling lifts small noise hits and costs lock confidence
+    if (playing) {
+        // Raw rises are small on compressed masters and on orchestral music (p99 0.2..0.5), so each hit
+        // is scaled by that track's own recent strongest hit (10 s release, floor kHitRef): the strongest
+        // hits reach ~1 on any material, while near-silence is not amplified.
+        const float hit_raw = pos0(hit_src - o.low_floor) * 1.55f + pos0(hit_src - low_mid_) * 0.85f;
+        const float mid_raw = pos0(mi_t - mid_floor_) * 1.60f + pos0(mi_t - mid_mid_) * 0.90f;
+        const float spark_raw = pos0(hi_t - high_floor_) * 1.80f + pos0(hi_t - high_mid_) * 1.00f;
+        ease2(ref_hit_, hit_raw, dt, 0.0f, kRefReleaseS);
+        ease2(ref_mid_, mid_raw, dt, 0.0f, kRefReleaseS);
+        ease2(ref_spark_, spark_raw, dt, 0.0f, kRefReleaseS);
+        hit_tempo = clamp_(hit_raw, 0.0f, 1.0f);
+        hit_t = clamp_(hit_raw / (ref_hit_ > kHitRef ? ref_hit_ : kHitRef), 0.0f, 1.0f);
+        const float mid_t = clamp_(mid_raw / (ref_mid_ > kHitRef ? ref_mid_ : kHitRef), 0.0f, 1.0f);
+        const float spark_t = clamp_(spark_raw / (ref_spark_ > kHitRef ? ref_spark_ : kHitRef), 0.0f, 1.0f);
+        // Sustained low: half absolute, half relative to the track's own 12 s average, so a bass-heavy
+        // master still moves the held tension.
+        if (!lo_avg_init_) { lo_avg_ = lo_t; lo_avg_init_ = lo_t > 0.05f; }
+        else ease(lo_avg_, lo_t, dt, 12.0f);
+        const float hold_t = clamp_(0.5f * clamp_((lo_t - 0.30f) / 0.5f, 0.0f, 1.0f) +
+                                    0.5f * clamp_(0.5f + (lo_t - lo_avg_) * 3.5f, 0.0f, 1.0f), 0.0f, 1.0f);
+        ease2(o.low_floor, hit_src, dt, 0.18f, 1.1f);
+        ease(low_mid_, hit_src, dt, 0.06f);
+        ease2(mid_floor_, mi_t, dt, 0.16f, 0.9f);
+        ease(mid_mid_, mi_t, dt, 0.06f);
+        ease2(high_floor_, hi_t, dt, 0.14f, 0.8f);
+        ease(high_mid_, hi_t, dt, 0.06f);
+        ease2(o.low_hit, hit_t, dt, 0.022f, 0.24f);
+        ease2(o.low_hold, hold_t, dt, 0.045f, 0.75f);
+        ease2(o.mid_hit, mid_t, dt, 0.018f, 0.18f);
+        ease2(o.mid_hold, mi_t, dt, 0.06f, 0.6f);
+        ease2(o.high_spark, spark_t, dt, 0.015f, 0.14f);
+    } else {
+        float* fall[] = {&o.low_floor, &o.low_hit, &o.low_hold, &o.mid_hit, &o.mid_hold, &o.high_spark,
+                         &low_mid_, &mid_floor_, &mid_mid_, &high_floor_, &high_mid_};
+        for (float* v : fall) {
+            *v *= rest;
+            if (*v < 0.002f) *v = 0.0f;
+        }
+    }
+
+    // ---- per-channel meters: dB of the newest ~21 ms, 25 / 260 ms; hit on top, 12 / 210 ms
+    {
+        const double cnt_m = static_cast<double>(n - meter_from > 0 ? n - meter_from : 1);
+        float* env[2] = {&o.env_l, &o.env_r};
+        float* hit[2] = {&o.hit_l, &o.hit_r};
+        const double ms[2] = {ml / cnt_m, mr / cnt_m};
+        for (int c = 0; c < 2; ++c) {
+            if (playing) {
+                const float db = ms[c] > 1e-12 ? 10.0f * std::log10(static_cast<float>(ms[c])) : -120.0f;
+                const float m = clamp_((db - kMeterLoDb) / (kMeterHiDb - kMeterLoDb), 0.0f, 1.0f);
+                const float prev = *env[c];
+                ease2(*env[c], m, dt, 0.025f, 0.26f);
+                ease2(*hit[c], clamp_(4.0f * (m - prev), 0.0f, 1.0f), dt, 0.012f, 0.21f);
+                peak_[c].step(*env[c], dt, 0.8f, 0.55f);
+            } else {
+                *env[c] *= rest;
+                *hit[c] *= rest;
+                if (*env[c] < 0.002f) *env[c] = 0.0f;
+                if (*hit[c] < 0.002f) *hit[c] = 0.0f;
+                peak_[c].value *= rest;
+                peak_[c].hold = 0.0f;
+                if (peak_[c].value < 0.002f) peak_[c].value = 0.0f;
+            }
+        }
+        o.env_peak_l = peak_[0].value;
+        o.env_peak_r = peak_[1].value;
+    }
+
+    // ---- clip latch: 1 s after a sample >= 0.999
+    for (int c = 0; c < 2; ++c) clip_t_[c] = clip[c] ? 1.0f : pos0(clip_t_[c] - dt);
+    o.clip_l = clip_t_[0] > 0.0f;
+    o.clip_r = clip_t_[1] > 0.0f;
+
+    // ---- XY auto gain: opens in 120 ms on quiet material, closes in 1.6 s after a loud spike
+    if (playing) {
+        const float target = pk_xy > 1e-4f ? clamp_(0.85f / pk_xy, 0.5f, 4.0f) : 1.0f;
+        ease2(o.xy_gain, target, dt, 0.12f, 1.6f);
+    }
+
+    // ---- short-term loudness (K-weighted, ~3 s) and phrase lift (2 s against 6 s)
+    if (playing && l && r && n > 0) {
+        const float ms = static_cast<float>(k_weighted_ms(l, n) + k_weighted_ms(r, n));
+        if (!ms_init_) {
+            ms_fast_ = ms_slow_ = ms_short_ = ms;
+            ms_init_ = ms > 1e-9f;
+        } else {
+            ease(ms_short_, ms, dt, 1.5f);
+            ease(ms_fast_, ms, dt, kLiftFastS);
+            ease(ms_slow_, ms, dt, kLiftSlowS);
+        }
+    }
+    if (playing) {
+        o.lu_short = ms_short_ > 1e-7f ? clamp_(-0.691f + 10.0f * std::log10(ms_short_), -70.0f, 6.0f) : -70.0f;
+        const float diff_db = 10.0f * std::log10((ms_fast_ + 1e-9f) / (ms_slow_ + 1e-9f));
+        const float lift_t = 0.5f + 0.5f * clamp_(diff_db / kLiftSpanDb, -1.0f, 1.0f);
+        ease(o.phrase_lift, lift_t, dt, 0.8f);
+    } else {
+        ease(o.lu_short, -70.0f, dt, kRestTau);
+    }
+
+    // ---- tail: time since the last low hit over ~1.5 s (keeps counting while paused, so it ends at 1)
+    since_hit_ = hit_t > 0.35f ? 0.0f : since_hit_ + dt;
+    o.tail = clamp_(since_hit_ / kTailS, 0.0f, 1.0f);
+
+    // ---- tempo: onset strength from the low hit and the spectral flux, accent from the low hit
+    tempo_.step(dt, playing, clamp_(0.7f * hit_tempo + 0.3f * flux_t, 0.0f, 1.0f), hit_tempo);
+    const TempoOut& t = tempo_.out();
+    o.bpm = t.bpm;
+    o.bpm_conf = t.conf;
+    o.beat_phase = t.phase;
+    o.beat_in_bar = t.beat_in_bar;
+    o.bar = t.bar;
+    o.downbeat = t.downbeat;
 }
 
 }  // namespace grwave

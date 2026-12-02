@@ -6,15 +6,26 @@
 //   band history (mem)    wax column melts with each band's long-term level (slow integral)
 //   pan                   smoke drifts toward the louder channel
 //   surge (POSSESSED)     flames flare and lean inward, smoke is drawn into the emblem
+// Phase 2c musical answers (geometry, never only brightness):
+//   low_hold / low_hit    circle radius = base * (1 + 0.05 low_hold + 0.05 low_hit): the whole ring
+//                         breathes on the sustained low end and opens on a kick (prior RING radial base
+//                         radius, adapted from the author's prior MIT project, see README Provenance)
+//   downbeat (locked)     every flame ducks thin for ~40 ms then flares wide and settles (flame WIDTH;
+//                         the length stays the band value). Unlocked: the onset beat does the same.
+//   progress              progress arc of 144 dots inside the circle, lit to the play position, hot head
+//   scene clock           flame sway and wisp wobble run on an elastic clock, frozen on pause;
+//                         seek drops the smoke, track change clears everything.
 // States: DORMANT a graduated lab ring with needle flames; AWAKE chalk ring and faint emblem;
 // MANIFEST archetype flame form, wax tint, ritual chords; POSSESSED flare + lean + lit floor.
 // Layout is fitted into SceneCtx::body (design box 940 x 440 units); nothing is drawn outside it.
 #include <cmath>
 
+#include "dynamics/clock.h"
 #include "render/glyph.h"
 #include "render/pixel_font.h"
 #include "render/theme_slots.h"
 #include "scenes/scene.h"
+#include "scenes/scene_kit.h"
 
 namespace grwave {
 
@@ -58,7 +69,20 @@ struct Mem {
     unsigned rng;
     int next;
     Smoke smoke[kSmokeMax];
+    ElasticClock clock;   // sway clock, frozen while not playing
+    int prev_beat;
+    float flare_t;        // seconds since the last downbeat (large = settled)
 };
+
+constexpr int kArcDots = 144;
+constexpr float kArcR = 0.92f;   // progress arc radius (of the circle), between chalk ring and candles
+
+// Flame width factor t seconds after a downbeat: duck to 0.5 within ~40 ms, flare to ~1.5, settle.
+float flare_width(float t) {
+    if (!(t >= 0.0f) || t > 3.0f) return 1.0f;
+    const float fast = std::exp(-t / 0.04f);
+    return 1.0f - 0.5f * fast + 0.9f * (std::exp(-t / 0.30f) - fast);
+}
 static_assert(sizeof(Mem) <= kSceneMemBytes, "candle circle state exceeds scene memory");
 
 void reset(void* mem) {
@@ -68,6 +92,9 @@ void reset(void* mem) {
     m->rng = 0x2f6b1u;
     m->next = 0;
     for (Smoke& s : m->smoke) s = Smoke{0.0f, 0.0f, 0.0f, -1.0f};
+    m->clock.reset();
+    m->prev_beat = -1;
+    m->flare_t = 10.0f;
 }
 
 float rnd(Mem& m) {
@@ -88,6 +115,8 @@ struct Geo {
     float S;        // CSS px per design unit
     float cx, cy;   // circle centre
     float hair;
+    float ring = 1.0f;   // circle radius factor (low_hold / low_hit)
+    float wf = 1.0f;     // flame width factor (downbeat duck / flare)
     float px(float d) const { return d * S; }
 };
 
@@ -99,8 +128,8 @@ struct Candle {
 void place(const Geo& g, Candle* c) {
     for (int b = 0; b < kN; ++b) {
         const float a = candle_angle(b);
-        c[b].bx = g.cx + std::cos(a) * kRx * g.S;
-        c[b].by = g.cy + std::sin(a) * kRy * g.S;
+        c[b].bx = g.cx + std::cos(a) * kRx * g.S * g.ring;
+        c[b].by = g.cy + std::sin(a) * kRy * g.S * g.ring;
         c[b].depth = std::sin(a);
     }
 }
@@ -139,7 +168,7 @@ float teardrop_w(float t) {   // half-width factor at t = d / L
 
 // Archetype flame, drawn from the bar form id. Every form ends exactly at the tip (d = L).
 void flame_form(DrawList& dl, const forms::Look& k, const Geo& g, const Axis& ax, float L, float a) {
-    const float hw = g.px(kFlameW) * (1.0f + 0.2f * k.surge);
+    const float hw = g.px(kFlameW) * (1.0f + 0.2f * k.surge) * g.wf;
     const float lw = maxf(k.hair, 0.9f * g.S);
     float xy[2 * 16];
     switch (k.a->bar) {
@@ -290,7 +319,7 @@ void draw_candle(DrawList& dl, const forms::Look& k, const Geo& g, const Frame& 
     // flame axis: archetype sway, and on a surge every flame leans in toward the emblem
     float tilt = 0.0f;
     if (!k.reduced) tilt += std::sin(k.time * 1.9f + static_cast<float>(b) * 0.7f) * 0.10f * k.a->sway * k.r2;
-    const float side = (cd.bx - g.cx) / (kRx * g.S);   // -1..1
+    const float side = (cd.bx - g.cx) / (kRx * g.S * g.ring);   // -1..1
     tilt -= side * 0.55f * k.surge;
     const Axis ax{cd.bx, top - g.px(kWick), std::sin(tilt), -std::cos(tilt)};
     const float L = v * g.px(kFlameMax);   // data never lies: flame length = band value
@@ -301,12 +330,12 @@ void draw_candle(DrawList& dl, const forms::Look& k, const Geo& g, const Frame& 
         float tx, ty;
         ax.at(L, 0.0f, &tx, &ty);
         k.color(dl, kSlotPrimary, 0.95f * na);
-        dl.line(ax.ox, ax.oy, tx, ty, maxf(k.hair, 2.2f * g.S));
+        dl.line(ax.ox, ax.oy, tx, ty, maxf(k.hair, 2.2f * g.S * g.wf));
         if (k.r1 > 0.01f) {   // AWAKE: accent seeps into the tip quarter
             float qx, qy;
             ax.at(0.75f * L, 0.0f, &qx, &qy);
             k.color(dl, k.acc(kAccent), 0.9f * k.r1 * na);
-            dl.line(qx, qy, tx, ty, maxf(k.hair, 2.2f * g.S));
+            dl.line(qx, qy, tx, ty, maxf(k.hair, 2.2f * g.S * g.wf));
         }
     }
     // peak hold tick across the axis
@@ -324,7 +353,7 @@ void draw_candle(DrawList& dl, const forms::Look& k, const Geo& g, const Frame& 
         flame_form(dl, k, g, ax, L, k.r2);
         if (k.surge > 0.02f) {   // flare: hot halo around the same length
             float xy[16];
-            const int n = teardrop(ax, L, g.px(kFlameW) * (1.15f + 0.25f * k.surge), xy);
+            const int n = teardrop(ax, L, g.px(kFlameW) * (1.15f + 0.25f * k.surge) * g.wf, xy);
             xy[2 * n] = xy[0];
             xy[2 * n + 1] = xy[1];
             k.color(dl, k.acc(kAccentHot), 0.65f * k.surge);
@@ -433,19 +462,32 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     static const Features kNoFeat{};
     const Features& ft = f.feat ? *f.feat : kNoFeat;
     Mem& m = *static_cast<Mem*>(c.mem);
+    const kit::Music mu = kit::read(f, c.dt, &m.prev_beat);
+    m.clock.step(mu.dt, mu.playing, 1.0f, 0.5f, mu.hold, 1.0f, mu.hit);
+    k.time = m.clock.t;   // sway (and shared forms) on the scene clock: frozen on pause
+    if (mu.jumped) {      // seek: drop the smoke trail, keep the clock and the wax
+        for (Smoke& s : m.smoke) s.age = -1.0f;
+        for (float& sp : m.spawn) sp = 0.0f;
+        m.flare_t = 10.0f;
+    }
+    if (mu.dt > 0.0f) m.flare_t += mu.dt;
+    if (mu.locked ? mu.downbeat : mu.beat) m.flare_t = 0.0f;
 
     Geo g;
     g.S = minf(body.w / kFitW, body.h / kFitH);
     g.cx = body.cx();
     g.cy = body.cy() + kDrop * g.S;
     g.hair = k.hair;
+    g.ring = 1.0f + 0.05f * mu.hold + 0.05f * mu.hit;
+    g.wf = k.reduced ? 1.0f : flare_width(m.flare_t);
     Candle cd[kN];
     place(g, cd);
-    step(m, f, k, g, cd, c.dt, clampf(ft.pan, -1.0f, 1.0f));
+    step(m, f, k, g, cd, mu.dt, clampf(ft.pan, -1.0f, 1.0f));
 
     const float glow = 0.3f * k.r2 + 0.55f * k.surge;   // none in DORMANT / AWAKE
     const float lw = maxf(k.hair, 0.9f * g.S);
-    const float rx = kRx * g.S, ry = kRy * g.S;
+    const float rx = kRx * g.S * g.ring, ry = kRy * g.S * g.ring;
+    const float rx0 = kRx * g.S, ry0 = kRy * g.S;   // fixed scale the breathing ring reads against
 
     // ---- floor: graduated lab ring (DORMANT) -> chalk ring -> ritual chords -> lit floor
     if (k.surge > 0.02f) {
@@ -465,11 +507,37 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     const float lab = 1.0f - 0.7f * k.r1;
     k.color(dl, kSlotInkDim, 0.5f * lab);
     ellipse(dl, g.cx, g.cy, rx, ry, k.hair);
-    for (int i = 0; i < 2 * kN; ++i) {   // graduation: a tick at every candle and between
+    // graduation on the fixed base radius: a tick at every candle and between (the ring breathes past it)
+    k.color(dl, kSlotInkDim, 0.5f * lab + 0.2f * k.r1);
+    for (int i = 0; i < 2 * kN; ++i) {
         const float a = 0.5f * kPi + kTau * static_cast<float>(i) / static_cast<float>(2 * kN);
         const float r0 = (i % 2 == 0) ? 1.05f : 1.03f, r1 = (i % 2 == 0) ? 1.12f : 1.07f;
-        dl.line(g.cx + std::cos(a) * rx * r0, g.cy + std::sin(a) * ry * r0, g.cx + std::cos(a) * rx * r1,
-                g.cy + std::sin(a) * ry * r1, k.hair);
+        dl.line(g.cx + std::cos(a) * rx0 * r0, g.cy + std::sin(a) * ry0 * r0, g.cx + std::cos(a) * rx0 * r1,
+                g.cy + std::sin(a) * ry0 * r1, k.hair);
+    }
+    // progress arc (prior RING): 144 dots clockwise from the back, lit to the play position, hot head
+    {
+        const float pr = f.duration_s > 0.0f ? clamp01(f.position_s / f.duration_s) : 0.0f;
+        const int lit = static_cast<int>(pr * kArcDots);
+        float on[2 * kArcDots], off[2 * kArcDots];
+        int non = 0, noff = 0;
+        for (int d = 0; d < kArcDots; ++d) {
+            const float a = -0.5f * kPi + kTau * (static_cast<float>(d) + 0.5f) / kArcDots;
+            float* dst = d < lit ? &on[2 * non++] : &off[2 * noff++];
+            dst[0] = g.cx + std::cos(a) * rx0 * kArcR;
+            dst[1] = g.cy + std::sin(a) * ry0 * kArcR;
+        }
+        const float ds = maxf(k.hair, kit::snap(1.6f * g.S, k.hair));
+        if (noff > 0) {
+            k.color(dl, kSlotGrid, 1.0f);
+            dl.dots(ds, noff, off);
+        }
+        if (non > 0) {
+            k.color(dl, k.r1 > 0.01f ? k.acc(kAccent) : kSlotPrimary, 0.85f);
+            dl.dots(ds, non, on);
+            k.color(dl, k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk, 1.0f);
+            dl.dots(ds * 2.0f, 1, &on[2 * (non - 1)]);
+        }
     }
     if (k.r1 > 0.01f) {
         k.color(dl, k.acc(kAccent), 0.35f * k.r1);
@@ -477,7 +545,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     }
     if (k.r2 > 0.01f) {
         k.color(dl, k.acc(kAccent), 0.28f * k.r2);
-        ellipse(dl, g.cx, g.cy, rx * 1.14f, ry * 1.14f, lw);
+        ellipse(dl, g.cx, g.cy, rx0 * 1.14f, ry0 * 1.14f, lw);
         // ritual chords: every candle joined to the one 14 places further round
         k.color(dl, k.acc(kAccent), 0.12f * k.r2 + 0.18f * k.surge);
         for (int b = 0; b < kN; ++b) {

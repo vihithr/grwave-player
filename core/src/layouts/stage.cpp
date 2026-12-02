@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "costumes/archetype.h"
+#include "layouts/face.h"
 #include "render/pixel_font.h"
 #include "render/shapes.h"
 #include "render/text_format.h"
@@ -57,40 +58,23 @@ Geo fit(Rect vp, float dpr) {
     g.u = minf(vp.w / kW, vp.h / kH);
     const float w = kW * g.u, h = kH * g.u;
     g.st = Rect{g.snap(vp.x + 0.5f * (vp.w - w)), g.snap(vp.y + 0.5f * (vp.h - h)), w, h};
-    // HUD type: 1.7 units rounds to 2 device px per font pixel from about u = 0.9 (a 1280 x 720
-    // window letterboxes the stage at u ~ 1.25), 3 px at 1920 x 1080.
-    g.px = device_px(1.7f, g.u, g.dpr);
-    g.px_mark = device_px(2.8f, g.u, g.dpr);
+    // Face type: 1.5 units rounds to 2 device px per font pixel from about u = 1.0 (a 1280 x 720
+    // window letterboxes the stage at u ~ 1.33), 3 px at 1920 x 1080; a 7-px line stays inside the
+    // 13-unit window tab at every scale.
+    g.px = device_px(1.5f, g.u, g.dpr);
+    g.px_mark = device_px(2.4f, g.u, g.dpr);
     g.px_big = device_px(3.4f, g.u, g.dpr);
     g.valid = true;
     return g;
 }
 
-float header_h(float bleed) { return lerpf(32.0f, 25.0f, unit(bleed)); }
-float footer_h(float bleed) { return lerpf(30.0f, 25.0f, unit(bleed)); }
-
-Rect body(const Geo& g, float open, float bleed) {
-    // Safe area: the body never reaches under the strips at this bleed (the HUD draws them at
-    // header_h(bleed) / footer_h(bleed)), so scene readouts at the body edge stay visible.
-    const float top_min = header_h(bleed) + 2.0f;
-    const float bottom_max = kH - footer_h(bleed) - 2.0f;
-    open = smooth01(open);
-    bleed = smooth01(bleed);
-    // DORMANT: a small clinical window; MANIFEST: the whole space between the strips;
-    // POSSESSED: the full stage width, clear of the retracted strips (scene readouts stay visible).
-    const float d[4] = {112.0f, 62.0f, 736.0f, 414.0f};
-    const float m[4] = {12.0f, header_h(0.0f) + 6.0f, kW - 24.0f, kH - header_h(0.0f) - footer_h(0.0f) - 12.0f};
-    const float full[4] = {0.0f, header_h(1.0f) + 2.0f, kW, kH - header_h(1.0f) - footer_h(1.0f) - 4.0f};
-    float r[4];
-    for (int i = 0; i < 4; ++i) r[i] = lerpf(lerpf(d[i], m[i], open), full[i], bleed);
-    const float y0 = maxf(r[1], top_min);
-    const float y1 = minf(r[1] + r[3], bottom_max);
-    // Snap inward so the device-pixel rounding never pushes the edge under a strip.
-    const Rect out = g.rect(r[0], y0, r[2], y1 - y0);
-    const float lo = g.sy(top_min), hi = g.sy(bottom_max);
-    const float oy0 = out.y < lo ? std::ceil(lo * g.dpr) / g.dpr : out.y;
-    const float oy1 = out.bottom() > hi ? std::floor(hi * g.dpr) / g.dpr : out.bottom();
-    return Rect{out.x, oy0, out.w, oy1 - oy0};
+Rect body(const Geo& g) {
+    // The face's stage window, snapped inward to whole device pixels.
+    const float x0 = std::ceil(g.sx(face::kWindow.x) * g.dpr) / g.dpr;
+    const float y0 = std::ceil(g.sy(face::kWindow.y) * g.dpr) / g.dpr;
+    const float x1 = std::floor(g.sx(face::kWindow.right()) * g.dpr) / g.dpr;
+    const float y1 = std::floor(g.sy(face::kWindow.bottom()) * g.dpr) / g.dpr;
+    return Rect{x0, y0, maxf(0.0f, x1 - x0), maxf(0.0f, y1 - y0)};
 }
 
 // ------------------------------------------------------------------------------------- backdrop
@@ -125,18 +109,7 @@ void backdrop(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, Rec
             dl.line(b.right() - len, y, b.right(), y, hair);
         }
     }
-    // Corner brackets of the body in every state (the fixed grammar of the stage).
-    const float arm = 10.0f * u;
-    dl.set_color(kSlotInkDim, 0.75f * (1.0f - 0.6f * sh.bleed));
-    for (int c : {shapes::kTL, shapes::kTR, shapes::kBR, shapes::kBL}) shapes::bracket(dl, b, c, arm, hair);
-    // Accent ticks seep into the brackets from AWAKE on (base slots only in DORMANT).
-    if (k.r1 > 0.02f) {
-        dl.set_color(k.acc(kAccent), 0.6f * k.r1 * (1.0f - sh.bleed));
-        const float a2 = 4.0f * u;
-        dl.line(b.x - 3.0f * u, b.y + arm + 3.0f * u, b.x - 3.0f * u, b.y + arm + 3.0f * u + a2, hair);
-        dl.line(b.right() + 3.0f * u, b.bottom() - arm - 3.0f * u - a2, b.right() + 3.0f * u, b.bottom() - arm - 3.0f * u,
-                hair);
-    }
+    (void)k;   // window brackets and costume corners belong to the face
 }
 
 // ------------------------------------------------------------------------------------- overlays
@@ -197,10 +170,24 @@ void lost(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, Rect b)
     dl.set_color(kSlotInkDim, 0.7f * a);
     dl.line(b.x + 24.0f * u, cy, b.right() - 24.0f * u, cy, hair);   // the flatline
     txt(dl, f, b.cx(), b.cy() - 18.0f * u, g.px_big, kSlotWarn, a, "SIGNAL LOST", kAlignCenter);
+    // The track that just ended (the core keeps its title / length; the host already sent the next one).
     Line ln;
     ln.t.append("CARRIER 0.00   LAST CONTACT ");
-    ln.t.append_mmss(sh.lost_track_s);
+    ln.t.append_mmss(f.position_s);
+    ln.t.append(" / ");
+    ln.t.append_mmss(f.duration_s > 0.0f ? f.duration_s : sh.lost_track_s);
     txt(dl, f, b.cx(), cy + 8.0f * u, g.px, kSlotHudDim, a, ln.str(), kAlignCenter);
+    if (f.title_len > 0) {
+        const float size = maxf(5.0f * g.hair, g.snap(7.0f * g.px * 1.15f));
+        const int max_cp = static_cast<int>((b.w - 48.0f * u) / (0.62f * size));
+        char nbuf[kTitleCapacity + 8];
+        TextBuf nb{nbuf, static_cast<int>(sizeof(nbuf)), 0};
+        if (max_cp > 2) nb.append_utf8_clipped(f.title, f.title_len, max_cp);
+        if (nb.len > 0) {
+            dl.set_color(kSlotPrimary, 0.9f * a);
+            dl.text(b.cx(), g.snap(cy + 8.0f * u + 9.0f * g.px + size), size, kAlignCenter, kFontMono, nb.data, nb.len);
+        }
+    }
 }
 
 }  // namespace
@@ -242,148 +229,6 @@ void overlay(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, cons
         ln.t.append("READOUT ");
         ln.t.append(scene.readout);
         txt(dl, f, x, y + 14.0f * u + 9.0f * g.px_big, g.px, kSlotHudDim, a, ln.str());
-    }
-}
-
-// ------------------------------------------------------------------------------------- HUD
-
-void hud(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, const Scene& scene, const forms::Look& k) {
-    if (!g.valid) return;
-    static const ActivationOut kIdle{};
-    static const StageOut kIdleStage{};
-    const ActivationOut& act = f.act ? *f.act : kIdle;
-    const StageOut& stg = f.stage ? *f.stage : kIdleStage;
-    const Archetype& arch = archetype(stg.archetype);
-    const float u = g.u, hair = g.hair;
-    const Rect st = g.st;
-    const float hh = header_h(sh.bleed) * u, fh = footer_h(sh.bleed) * u;
-    const float margin = 16.0f * u;
-    const float px = g.px, pm = g.px_mark;
-
-    // POSSESSED: the strips sit over the scene; a backing keeps them readable (>= 4.5:1).
-    if (sh.bleed > 0.01f) {
-        dl.set_color(kSlotBg, 0.85f * smooth01(sh.bleed));
-        dl.rect(st.x, st.y, st.w, g.snap(hh));
-        dl.rect(st.x, g.snap(st.bottom() - fh), st.w, g.snap(fh));
-    }
-
-    // ---------------- header: mark | scene | archetype ........ state meter
-    const float hy = st.y + 0.5f * hh;
-    const int s = clamp_state(act.state);
-    dl.set_glow(0.35f * k.r2);
-    const float mark_y = g.snap(hy - 3.5f * pm);
-    float x = g.snap(st.x + margin);
-    x += txt(dl, f, x, mark_y, pm, kSlotInk, 1.0f, "GR\xCA\xB7" "AVE");
-    dl.set_glow(0.0f);
-    const float ty = g.snap(hy - 3.5f * px);
-    const float gap = 6.0f * px * 2.0f;
-
-    Line st_full, st_mid;
-    st_full.t.append("STATE ");
-    for (int i = 0; i < 4; ++i) st_mid.t.append(i <= s ? "{" : "}");
-    st_mid.t.append(" ");
-    st_mid.t.append(kStateName[s]);
-    st_full.t.append(st_mid.str());
-    const char* sv[3] = {st_full.str(), st_mid.str(), kStateName[s]};
-
-    Line a_full, a_mid;
-    a_mid.t.append("[");
-    a_mid.t.append(arch.code);
-    a_mid.t.append("] ");
-    a_mid.t.append(arch.name);
-    a_full.t.append(a_mid.str());
-    a_full.t.append(" // ");
-    a_full.t.append(arch.tradition);
-    Line a_min;
-    a_min.t.append("[");
-    a_min.t.append(arch.code);
-    a_min.t.append("]");
-    const char* av[3] = {a_full.str(), a_mid.str(), a_min.str()};
-
-    const float right = g.snap(st.right() - margin);
-    const float sw = 3.0f * px;   // accent swatch before the archetype
-    const float scene_x = x + gap;
-    const float code_w = pixel_font::width(scene.code, px) + 6.0f * px;
-    const float scene_w = code_w + pixel_font::width(scene.name, px);
-    int ai = 0, si = 0;
-    bool show_scene_name = true;
-    auto fits = [&]() {
-        const float sx = scene_x + (show_scene_name ? scene_w : pixel_font::width(scene.code, px));
-        const float ax = sx + gap + sw + 2.0f * px + pixel_font::width(av[ai], px);
-        return ax + gap <= right - pixel_font::width(sv[si], px);
-    };
-    // Drop detail from the right-hand items first, then the scene name.
-    while (!fits()) {
-        if (ai < 1) ++ai;
-        else if (si < 1) ++si;
-        else if (ai < 2) ++ai;
-        else if (si < 2) ++si;
-        else if (show_scene_name) show_scene_name = false;
-        else break;
-    }
-    txt(dl, f, scene_x, ty, px, kSlotHudDim, 1.0f, scene.code);
-    float ax = scene_x + pixel_font::width(scene.code, px);
-    if (show_scene_name) ax = scene_x + code_w + txt(dl, f, scene_x + code_w, ty, px, kSlotHud, 1.0f, scene.name);
-    ax += gap;
-    dl.set_color(k.acc(kAccent), 0.25f + 0.75f * k.r1);
-    dl.rect(g.snap(ax), ty, g.snap(sw), 7.0f * px);
-    txt(dl, f, ax + sw + 2.0f * px, ty, px, kSlotHud, 1.0f, av[ai]);
-    txt(dl, f, right, ty, px, kSlotHud, 1.0f, sv[si], kAlignRight);
-    // header rule
-    dl.set_color(kSlotInkDim, 0.35f * (1.0f - 0.5f * sh.bleed));
-    dl.line(st.x + margin, g.snap(st.y + hh) - hair, st.right() - margin, g.snap(st.y + hh) - hair, hair);
-
-    // ---------------- footer: progress line, title ........ mode  lamp  time
-    const float fy0 = g.snap(st.bottom() - fh);
-    const float pr = f.duration_s > 0.0f ? clamp01(f.position_s / f.duration_s) : 0.0f;
-    const float lx0 = st.x + margin, lx1 = st.right() - margin;
-    dl.set_color(kSlotInkDim, 0.45f);
-    dl.line(lx0, fy0, lx1, fy0, hair);
-    if (pr > 0.0f) {
-        dl.set_color(kSlotPrimary, 0.95f);
-        dl.rect(lx0, fy0 - hair, g.snap((lx1 - lx0) * pr), maxf(hair * 2.0f, g.snap(1.0f * u)));
-    }
-    const float fcy = fy0 + 0.5f * fh;
-    const float fty = g.snap(fcy - 3.5f * px);
-    Line tl;
-    tl.t.append_mmss(f.position_s);
-    tl.t.append(" / ");
-    tl.t.append_mmss(f.duration_s);
-    const float tw = txt(dl, f, right, fty, px, kSlotHud, 1.0f, tl.str(), kAlignRight);
-    // signal lamp
-    const float lamp = 5.0f * px;
-    float rx = right - tw - 2.0f * px * 3.0f - lamp;
-    dl.set_color(f.signal ? kSlotWarn : kSlotGrid, 1.0f);
-    dl.rect(g.snap(rx), g.snap(fcy - 0.5f * lamp), g.snap(lamp), g.snap(lamp));
-    rx -= 3.0f * px * 2.0f;
-    Line ml;
-    if (stg.transition_t < 1.0f) {
-        ml.t.append("TUNING ");
-        ml.t.append_fixed2(13.70f + clamp01(stg.transition_t) * (66.60f - 13.70f));
-    } else if (stg.mode == 1) {
-        ml.t.append("CONTEST ");
-        const float left = f.contest_period_s - stg.turn_elapsed_s;
-        ml.t.append_mmss(left > 0.0f ? left : 0.0f);
-    } else {
-        ml.t.append("MANUAL");
-    }
-    if (sh.show) ml.t.append("  SHOW");
-    const float mw = txt(dl, f, rx, fty, px, kSlotHud, 1.0f, ml.str(), kAlignRight);
-    // title
-    const float lw = txt(dl, f, lx0, fty, px, kSlotHudDim, 1.0f, "NOW SUMMONING");
-    const float size = maxf(5.0f * g.hair, g.snap(7.0f * px * 1.15f));
-    const float x0 = lx0 + lw + 4.0f * px;
-    const float avail = rx - mw - 4.0f * px * 2.0f - x0;
-    const int max_cp = static_cast<int>(avail / (0.62f * size));
-    char nbuf[kTitleCapacity + 8];
-    TextBuf n{nbuf, static_cast<int>(sizeof(nbuf)), 0};
-    if (max_cp > 2) {
-        if (f.title_len > 0) n.append_utf8_clipped(f.title, f.title_len, max_cp);
-        else n.append("\xE2\x80\x94");   // em dash: nothing summoned yet
-    }
-    if (n.len > 0) {
-        dl.set_color(kSlotPrimary, 0.97f);
-        dl.text(x0, g.snap(fcy + size * 0.36f), size, kAlignLeft, kFontMono, n.data, n.len);
     }
 }
 

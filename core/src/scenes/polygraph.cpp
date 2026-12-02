@@ -8,6 +8,9 @@
 // Feature -> visual: low / mid / high / onset -> pen 1..4 deflection (deflection = value, 0..1 of
 // the lane); flux spike -> event tick + ANOMALY stamp; centroid -> the stamp's and readout's
 // frequency.
+// Phase 2c: paper speed is an elastic clock (base x (1 + 0.35 low_hold + 0.6 low_hit), no phase jumps),
+// bar lines with bar numbers are ruled on the paper on each locked downbeat, pause freezes the paper,
+// seek clears what was written (the paper clock keeps running).
 // States: DORMANT a narrow grey strip, neutral stamps; AWAKE accent seeps into the major ruling and
 // the stamps; MANIFEST the strip opens, stamps carry the archetype cap glyph as a seal and the
 // emblem shows as a faint watermark; POSSESSED the chart runs at double speed, pens write in the
@@ -21,6 +24,7 @@
 #include "render/shapes.h"
 #include "render/theme_slots.h"
 #include "scenes/scene.h"
+#include "scenes/scene_kit.h"
 
 namespace grwave {
 
@@ -32,6 +36,7 @@ constexpr float kRate = 30.0f;         // samples per second
 constexpr float kChartSpeed = 30.0f;   // stage units per second at 1x ("25 MM/S")
 constexpr int kStamps = 48;            // event ticks on the paper (>= 0.9 s apart, so 48 cover the strip)
 constexpr float kOffScale = 0.97f;
+constexpr int kBarLines = 48;
 
 struct Stamp {
     float dist;   // paper position where it was pressed
@@ -58,6 +63,13 @@ struct State {
     float speed;       // current chart speed multiplier
     float last_label;  // paper position of the newest labelled stamp
     float label_span;  // paper travel (stage units) one stamp needs, set by build() each frame
+    // Phase 2c: bar lines ruled on the paper when the tempo is locked (paper positions, ring)
+    float barline[kBarLines];
+    int barnum[kBarLines];
+    int bar_next;
+    int prev_beat;
+    int locked;
+    float kick;        // pen-carriage kick envelope (low_hit, geometry)
 };
 static_assert(sizeof(State) <= kSceneMemBytes, "POLYGRAPH state exceeds scene memory");
 
@@ -98,17 +110,41 @@ void reset(void* mem) {
     s->since_anomaly = 10.0f;
     s->last_label = -1.0e6f;
     for (float& t : s->offscale_t) t = 10.0f;
+    for (float& b : s->barline) b = -1.0e9f;
+    s->prev_beat = -1;
 }
 
-void advance(State& s, const Frame& fr, const Features& ft, const forms::Look& k, float dt) {
+// Seek: the written paper is history (cleared), the paper clock (s.paper) keeps running.
+void clear_paper(State& s) {
+    s.head = s.count = 0;
+    s.acc = 0.0f;
+    for (float& h : s.hold) h = 0.0f;
+    for (Stamp& st : s.stamp) st.live = 0;
+    for (float& b : s.barline) b = -1.0e9f;
+    s.last_label = -1.0e6f;
+    s.kick = 0.0f;
+}
+
+void advance(State& s, const Frame& fr, const Features& ft, const forms::Look& k, const kit::Music& mu) {
+    if (mu.jumped) clear_paper(s);
+    const float dt = mu.dt;
+    s.locked = mu.locked ? 1 : 0;
     if (!(dt > 0.0f)) return;
+    s.kick = maxf(mu.hit, s.kick * std::exp(-dt / 0.12f));
+    if (mu.locked && mu.downbeat) {   // rule a bar line under the pens
+        s.barline[s.bar_next] = s.paper;
+        s.barnum[s.bar_next] = mu.bar;
+        s.bar_next = (s.bar_next + 1) % kBarLines;
+    }
     const float v[kPens] = {unit(ft.low), unit(ft.mid), unit(ft.high), unit(ft.onset)};
     for (int p = 0; p < kPens; ++p) {
         s.hold[p] = maxf(s.hold[p], v[p]);
         s.offscale_t[p] = v[p] >= kOffScale ? 0.0f : s.offscale_t[p] + dt;
     }
-    const float target = fr.reduced_motion ? 0.35f : 1.0f + 1.0f * k.surge;
-    s.speed += (target - s.speed) * (1.0f - std::exp(-dt / 0.25f));
+    // elastic paper clock: base speed, faster on the held low end and on kicks; phase never jumps
+    const float base = fr.reduced_motion ? 0.35f : 1.0f + 1.0f * k.surge;
+    const float target = base * (1.0f + 0.35f * mu.hold + 0.6f * mu.hit);
+    s.speed += (target - s.speed) * (1.0f - std::exp(-dt / 0.08f));
     s.paper += kChartSpeed * s.speed * dt;
     s.acc += dt;
     const float period = 1.0f / kRate;
@@ -166,7 +202,8 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     const float band_h = sh + 2.0f * band_gap;
     // widest stamp: seal + 8 characters ("22.1KHZ" is 7), plus one font pixel of clear paper
     s.label_span = (3.0f * spad + seal_sz + pixel_font::width_n(8, px) + 4.0f * px) / u;
-    advance(s, fr, ft, k, c.dt);
+    const kit::Music mu = kit::read(fr, c.dt, &s.prev_beat);
+    advance(s, fr, ft, k, mu);
 
     // ---- geometry: the strip opens with the state
     const float open = 0.48f + 0.10f * k.r1 + 0.16f * k.r2 + 0.12f * k.surge;
@@ -229,6 +266,26 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     // writing line
     k.color(dl, kSlotInkDim, 0.6f);
     dl.line(pen_x, paper.y, pen_x, paper.bottom(), hair);
+
+    // ---- bar lines (tempo locked): ruled across the pen lanes, scrolling with the paper, bar number on
+    // the event baseline. They sit under the traces and the stamps.
+    {
+        const int bslot = k.r1 > 0.01f ? k.acc(kAccent2) : kSlotInkDim;
+        const float bw = maxf(hair, kit::snap(1.0f * u, hair));
+        for (int i = 0; i < kBarLines; ++i) {
+            const float x = pen_x - (s.paper - s.barline[i]) * u;
+            if (x <= paper.x + px || x > pen_x) continue;
+            k.color(dl, bslot, 0.55f);
+            dl.rect(kit::snap(x, hair), L.y, bw, L.h);
+            Line bn;
+            bn.t.append_uint(static_cast<unsigned>(s.barnum[i] % 1000), 3);
+            const float tx = x + 2.0f * u;
+            if (tx + pixel_font::width_n(3, px) < pen_x - 2.0f * u) {
+                k.color(dl, kSlotHudDim, 0.9f);
+                pixel_font::draw(dl, tx, L.bottom() - 7.0f * px - 2.0f * u, px, bn.str(), kAlignLeft, 1.0f, fr.text_sink);
+            }
+        }
+    }
 
     // ---- MANIFEST+: emblem watermark (field layer, alpha <= 0.22), lit by the spectrum in POSSESSED
     if (k.r2 > 0.01f && k.a->emblem.matrix) {
@@ -440,6 +497,11 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     r.t.append_uint(static_cast<unsigned>(25.0f * s.speed + 0.5f), 2);
     r.t.append(" MM/S  CENTROID ");
     freq_text(r.t, centroid_hz(fr, ft.centroid));
+    if (s.locked) {
+        r.t.append("  ");
+        r.t.append_uint(static_cast<unsigned>(mu.bpm + 0.5f), 3);
+        r.t.append(" BPM");
+    }
     k.color(dl, kSlotHudDim, 1.0f);
     pixel_font::draw(dl, B.right() - 8.0f * u, ry, px, r.str(), kAlignRight, 1.0f, fr.text_sink);
 }

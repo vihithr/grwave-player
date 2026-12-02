@@ -5,6 +5,8 @@
 #pragma once
 
 #include "analysis/bands.h"
+#include "analysis/tempo.h"
+#include "dynamics/ballistics.h"
 
 namespace grwave {
 
@@ -64,10 +66,21 @@ public:
     // bands: kBandCount smoothed values 0..1 (stored into out.band, not copied).
     // levels: [rmsL, rmsR, peakL, peakR] 0..1. l / r: the raw input window (n samples) or null.
     // edges_hz: kBandCount + 1 band edges. playing: false treats the raw window as silence.
+    // position_s (Phase 2c): the host's playhead; < 0 = unknown. While playing, a jump of more than 0.1 s
+    // back or 1 s forward clears the envelopes and the tempo history and sets out.jumped for this frame.
     void step(const float* bands, const float* levels, const float* l, const float* r, int n,
-              const float* edges_hz, float dt, bool playing, Features& out);
+              const float* edges_hz, float dt, bool playing, Features& out, float position_s = -1.0f);
+
+    // Sample rate of the raw window (loudness filters). Idempotent; default 48000.
+    void set_sample_rate(int sr);
 
 private:
+    struct Biquad {
+        double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+    };
+    void clear_for_jump(Features& out);
+    double k_weighted_ms(const float* x, int n) const;
+
     float slow_[kBandCount] = {};   // ~90 ms spectrum follower for flux
     float onset_base_ = 0.0f;
     float onset_mean_ = 0.0f;
@@ -75,6 +88,23 @@ private:
     float energy_avg_ = 0.0f;
     bool avg_init_ = false;
     bool primed_ = false;
+
+    // ---- Phase 2c
+    bool hprimed_ = false;          // envelope floors take the first value instead of rising from 0
+    float low_mid_ = 0.0f, mid_floor_ = 0.0f, mid_mid_ = 0.0f, high_floor_ = 0.0f, high_mid_ = 0.0f;
+    float ref_hit_ = 0.0f, ref_mid_ = 0.0f, ref_spark_ = 0.0f;   // recent strongest raw hits (scale)
+    float lo_avg_ = 0.0f;
+    bool lo_avg_init_ = false;
+    LinearPeak peak_[2];
+    float clip_t_[2] = {0.0f, 0.0f};
+    float since_hit_ = 99.0f;
+    float ms_fast_ = 0.0f, ms_slow_ = 0.0f, ms_short_ = 0.0f;
+    bool ms_init_ = false;
+    int sample_rate_ = 0;
+    Biquad shelf_, hpf_;
+    float last_pos_ = 0.0f;
+    bool pos_seen_ = false;
+    TempoTracker tempo_;
 };
 
 }  // namespace grwave

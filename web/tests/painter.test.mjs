@@ -392,5 +392,45 @@ assert.ok(core.drawLength > 2, 'frame works after sample rate change');
   assert.equal(mock.levels()[0], 0);
 }
 
+// -- 4. ABI v4 face calls through the wrapper ------------------------------
+{
+  assert.equal(core.hasV4, true, 'module exports the face calls');
+  core.setViewport(1280, 720, 1);
+  const items = Array.from({ length: 11 }, (_, i) => ({ title: `Tr\u00e4ck ${i + 1}\tx`, duration: 60 + i }));
+  core.setPlaylist(items, 9);
+  const peaks = new Float32Array(512 * 2).map((_, i) => (i % 7) / 7);
+  core.setOverview(peaks, 512);
+  core.reset();   // keeps the overview and the playlist
+  core.setTrackInfo('Tr\u00e4ck 10', 30, 69);
+  core.frame(1 / 60, 1);
+  // 1280 x 720 letterboxes the 960 x 540 stage at u = 4/3 from (0, 0)
+  const u = 1280 / 960;
+  let h = core.hitTest((12 + 688 * 0.5) * u, (468 + 12) * u);
+  assert.equal(h.kind, 'seek');
+  assert.ok(Math.abs(h.t - 0.5) < 0.01);
+  h = core.hitTest((12 + 5) * u, (497 + 5) * u);
+  assert.deepEqual([h.kind, h.index], ['track', 8], 'page 2 follows the current track');
+  h = core.hitTest((12 + 688 - 30) * u, (497 + 5) * u);
+  assert.deepEqual([h.kind, h.index], ['page', -1]);
+  core.pageBy(-1);
+  h = core.hitTest((12 + 5) * u, (497 + 5) * u);
+  assert.deepEqual([h.kind, h.index], ['track', 0]);
+  assert.equal(core.hitTest(480 * u, 200 * u).kind, 'none');
+  // a sample-rate change re-creates the context and re-sends the face data
+  core.setSampleRate(48000);
+  h = core.hitTest((12 + 5) * u, (497 + 5) * u);
+  assert.equal(h.kind, 'track');
+  core.setOverview(peaks, 0);
+  core.setPlaylist([], -1);
+  assert.equal(core.hitTest((12 + 5) * u, (497 + 5) * u).kind, 'none');
+  // the backup face ignores the calls
+  const mock = createMockCore({ sampleRate: SR });
+  mock.setOverview(peaks, 512);
+  mock.setPlaylist(items, 0);
+  mock.pageBy(1);
+  assert.equal(typeof mock.hitTest, 'undefined', 'mock leaves the canvas inert');
+  console.log('core ABI v4: overview / playlist / page / hit test verified');
+}
+
 core.destroy();
 console.log('painter.test: OK');

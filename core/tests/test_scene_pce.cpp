@@ -47,7 +47,9 @@ struct Rig {
         ft.band = bands;
         const float u = w / 960.0f;
         c.u = u;
-        c.body = Rect{16.0f * u, 44.0f * u, 928.0f * u, 452.0f * u};
+        // the face's stage window (layouts/face.h kWindow, 776 x 303 units at 92, 45)
+        c.body = Rect{92.0f * u, 45.0f * u, 776.0f * u, 303.0f * u};
+        c.clip = c.body;
         (void)h;
         c.dt = 1.0f / 60.0f;
         c.cut_t = 1.0f;

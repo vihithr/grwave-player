@@ -8,7 +8,10 @@
 #ifndef GRWAVE_GRWAVE_H
 #define GRWAVE_GRWAVE_H
 
-#define GRWAVE_ABI_VERSION      3
+#define GRWAVE_ABI_VERSION      4   /* v4 adds the face calls; v1..v3 calls unchanged */
+#define GRWAVE_OVERVIEW_MAX_POINTS 1024
+#define GRWAVE_PLAYLIST_BYTES   16384
+#define GRWAVE_PLAYLIST_MAX_ITEMS 256
 #define GRWAVE_DRAWLIST_VERSION 0x00010001   /* major << 16 | minor */
 #define GRWAVE_BAND_COUNT       43
 #define GRWAVE_ARCHETYPE_COUNT  4
@@ -66,6 +69,21 @@ const char* grwave_scene_code(grwave_ctx*, int scene_index);
 /* [scene, prev_scene, cut_t 0..1 (1 = settled), show_mode 0/1, scene_elapsed_s,
  *  phase (0 idle, 1 boot, 2 live, 3 signal lost), phase_t_s, cut_count, boundary_cut_count] */
 const float* grwave_show_state(grwave_ctx*);
+
+/* ABI v4 (Phase 2c): the player face. The overview and the playlist survive grwave_reset().
+ * Overview: the host writes up to GRWAVE_OVERVIEW_MAX_POINTS pairs [peakL, peakR] (0..1, whole track)
+ * into the core-owned buffer, then commits the pair count (0 clears). */
+float*      grwave_overview_buffer(grwave_ctx*);
+void        grwave_set_overview(grwave_ctx*, int points);
+/* Playlist: the host writes UTF-8 lines "<duration_s>\t<title>\n" (up to GRWAVE_PLAYLIST_MAX_ITEMS) into the
+ * core-owned buffer (GRWAVE_PLAYLIST_BYTES), then commits the byte count and the current index (-1 none).
+ * The list page follows the current item; grwave_playlist_page turns it by delta (+1 / -1). */
+char*       grwave_playlist_buffer(grwave_ctx*);
+void        grwave_set_playlist(grwave_ctx*, int bytes, int current);
+void        grwave_playlist_page(grwave_ctx*, int delta);
+/* Canvas click mapping at CSS px (x, y) for the current viewport:
+ * [kind 0 none / 1 track / 2 seek / 3 page, index (track index, or page delta +-1), t (seek 0..1)]. */
+const float* grwave_hit_test(grwave_ctx*, float x_css, float y_css);
 
 #ifdef __cplusplus
 }

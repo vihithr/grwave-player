@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { Engine, STATE, volumeToGain } from '../src/audio/engine.js';
 import { Player } from '../src/player.js';
 import { Playlist } from '../src/audio/playlist.js';
+import { computeOverview, computeOverviewAsync, createOverviewJob } from '../src/audio/overview.js';
 
 class FakeParam { constructor() { this.value = 1; this.targets = []; } setTargetAtTime(v) { this.targets.push(v); } }
 class FakeNode {
@@ -189,6 +190,138 @@ const mono = { duration: 4, numberOfChannels: 1 };
 
   player.stop();
   assert.equal(player.status, 'stopped');
+}
+
+// -- overview envelope -----------------------------------------------------------------------------
+{
+  const mkBuf = (l, r) => ({
+    length: l.length, numberOfChannels: r ? 2 : 1, duration: l.length / 1000,
+    getChannelData: (c) => (c === 0 ? l : r),
+  });
+
+  // 4000 samples, 512 bins: a lone spike lands in the right bin, per channel, sign ignored
+  const l = new Float32Array(4000);
+  const r = new Float32Array(4000);
+  l[1000] = -0.75;           // bin floor(1000*512/4000) = 128
+  r[3999] = 0.5;             // last bin
+  r[0] = 3;                  // clipped to 1
+  const peaks = computeOverview(mkBuf(l, r), 512);
+  assert.equal(peaks.length, 1024);
+  assert.equal(peaks[128 * 2], 0.75);
+  assert.equal(peaks[128 * 2 + 1], 0);
+  assert.equal(peaks[511 * 2 + 1], 0.5);
+  assert.equal(peaks[511 * 2], 0);
+  assert.equal(peaks[1], 1, 'clamped to 1');
+  assert.ok(peaks.every((v) => v >= 0 && v <= 1));
+
+  // mono: L = R
+  const m = new Float32Array(1024);
+  m.fill(0.25, 512);
+  const mp = computeOverview(mkBuf(m), 4);
+  assert.deepEqual(Array.from(mp), [0, 0, 0, 0, 0.25, 0.25, 0.25, 0.25]);
+
+  // a constant sine's envelope is flat, and every bin sees its own slice
+  const sine = new Float32Array(44100);
+  for (let i = 0; i < sine.length; i++) sine[i] = 0.6 * Math.sin(i * 0.05);
+  const sp = computeOverview(mkBuf(sine, sine), 64); // 689 samples per bin, several periods each
+  assert.ok(sp.every((v) => v > 0.59 && v <= 0.6001));
+
+  // fewer samples than bins and an empty buffer do not throw
+  assert.equal(computeOverview(mkBuf(new Float32Array(3).fill(0.5)), 8).length, 16);
+  assert.ok(computeOverview(mkBuf(new Float32Array(0)), 8).every((v) => v === 0));
+
+  // time slicing: a tiny budget spreads the work over many slices and the result is identical
+  let t = 0;
+  const job = createOverviewJob(mkBuf(l, r), 512, () => (t += 1)); // every clock read costs 1 ms
+  let slices = 1;
+  while (!job.step(4)) slices++;
+  assert.ok(slices > 50, `sliced (${slices})`);
+  assert.deepEqual(job.out, peaks);
+
+  // async: yields between slices, honours cancel
+  let scheduled = 0;
+  let clock = 0;
+  const viaIdle = await computeOverviewAsync(mkBuf(l, r), 512, {
+    schedule: (fn) => { scheduled++; setTimeout(fn, 0); }, budgetMs: 2, now: () => (clock += 1),
+  });
+  assert.ok(scheduled > 10);
+  assert.deepEqual(viaIdle, peaks);
+  let stop = false;
+  const cancelled = await computeOverviewAsync(mkBuf(l, r), 512, { schedule: (fn) => { stop = true; setTimeout(fn, 0); }, cancelled: () => stop });
+  assert.equal(cancelled, null);
+}
+
+// -- core sync: playlist, overview, no reset on seek -------------------------------------------------
+{
+  const log = [];
+  const core = {
+    reset: () => log.push(['reset']),
+    setPlaylist: (items, cur) => log.push(['playlist', items.map((i) => `${i.title}:${i.duration}`).join(','), cur]),
+    setOverview: (peaks, n) => log.push(['overview', peaks.length, n]),
+  };
+  const buf = (d) => ({ duration: d, length: 4096, numberOfChannels: 1, getChannelData: () => new Float32Array(4096).fill(0.5) });
+  const engine = new Engine({ onContext: () => {} });
+  const playlist = new Playlist();
+  playlist.items.length = 1;
+  playlist.ensureBuffer = async (item) => {
+    item.buffer = item.buffer || buf(item.kind === 'demo' ? 10 : 4);
+    item.duration = item.buffer.duration;
+    return item.buffer;
+  };
+  playlist.items.push({ id: 80, kind: 'file', title: 'b', label: 'b', buffer: null, duration: 4, status: 'ready' });
+  const player = new Player({ engine, core, playlist });
+  const pl = () => log.filter((e) => e[0] === 'playlist');
+  assert.equal(pl().length, 1, 'sent at construction');
+  assert.equal(pl()[0][2], 0);
+
+  player.refresh();
+  assert.equal(pl().length, 1, 'unchanged list is not re-sent');
+
+  player.playIndex(1);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(player.index, 1);
+  assert.equal(pl().at(-1)[2], 1, 'current index follows');
+  assert.deepEqual(log.filter((e) => e[0] === 'overview'), [['overview', 1024, 512]]);
+  assert.ok(playlist.items[1].overview, 'cached on the item');
+
+  // back to the cached track: sent again at once, nothing recomputed
+  player.playIndex(0);
+  await new Promise((r) => setTimeout(r, 20));
+  player.playIndex(1);
+  await new Promise((r) => setTimeout(r, 20));
+  const ovs = log.filter((e) => e[0] === 'overview');
+  assert.equal(ovs.length, 3);
+  assert.equal(playlist.items[1].overview.length, 1024);
+
+  // title / duration change re-sends; add and remove re-send
+  playlist.items[1].duration = 5;
+  player.refresh();
+  assert.match(pl().at(-1)[1], /b:5$/);
+  const n = pl().length;
+  player.removeAt(1);
+  assert.equal(pl().length, n + 1);
+
+  // a track switched away before its overview is ready never reaches the core
+  playlist.items.push({ id: 81, kind: 'file', title: 'c', label: 'c', buffer: null, duration: 4, status: 'ready' });
+  const before = log.filter((e) => e[0] === 'overview').length;
+  player.playIndex(1);
+  player.playIndex(0);
+  await new Promise((r) => setTimeout(r, 20));
+  const after = log.filter((e) => e[0] === 'overview');
+  assert.equal(after.length - before, 1, 'only the track that stayed current');
+
+  // seeking does not reset the core
+  const resets = log.filter((e) => e[0] === 'reset').length;
+  player.seekTo(2);
+  player.seekBy(1);
+  assert.equal(log.filter((e) => e[0] === 'reset').length, resets);
+
+  // forced re-send after the core is re-created
+  const pn = pl().length;
+  const on = log.filter((e) => e[0] === 'overview').length;
+  player.syncCore();
+  assert.equal(pl().length, pn + 1);
+  assert.equal(log.filter((e) => e[0] === 'overview').length, on + 1);
 }
 
 console.log('engine.test: OK');

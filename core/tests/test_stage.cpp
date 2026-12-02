@@ -1,8 +1,10 @@
 // Phase 2b S-A: features on synthetic signals, Show Director timing, scene registry, stage capacity.
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 #include "context.h"
+#include "layouts/face.h"
 #include "layouts/stage.h"
 #include "show/director.h"
 #include "test.h"
@@ -281,18 +283,21 @@ GW_TEST(director_boot_cut_timing_and_signal_lost) {
 
 GW_TEST(scene_registry_and_abi) {
     using namespace grwave;
-    GW_CHECK(scene_count() == 6);
-    GW_CHECK(grwave_scene_count(nullptr) == 6);
-    const char* codes[6] = {"S-01", "S-02", "S-03", "S-04", "S-05", "S-06"};
-    for (int i = 0; i < scene_count(); ++i) {
+    // Phase 2c grows the registry past the six Phase 2b scenes (S-07 ...); codes follow the index.
+    const int n = scene_count();
+    GW_CHECK(n >= 6);
+    GW_CHECK(grwave_scene_count(nullptr) == n);
+    for (int i = 0; i < n; ++i) {
         const Scene& s = scene_at(i);
         GW_CHECK(s.code && s.name && s.readout && s.build && s.reset);
-        GW_CHECK_MSG(std::strcmp(s.code, codes[i]) == 0, "scene %d code %s", i, s.code);
+        char code[8];
+        std::snprintf(code, sizeof(code), "S-%02d", i + 1);
+        GW_CHECK_MSG(std::strcmp(s.code, code) == 0, "scene %d code %s", i, s.code);
         GW_CHECK(grwave_scene_name(nullptr, i) == s.name);
         GW_CHECK(grwave_scene_code(nullptr, i) == s.code);
-        GW_CHECK_MSG(!scene_is_pending(i), "scene %s still a placeholder", s.code);
+        if (i < 6) GW_CHECK_MSG(!scene_is_pending(i), "scene %s still a placeholder", s.code);
     }
-    GW_CHECK(grwave_scene_name(nullptr, -1) == nullptr && grwave_scene_name(nullptr, 6) == nullptr);
+    GW_CHECK(grwave_scene_name(nullptr, -1) == nullptr && grwave_scene_name(nullptr, n) == nullptr);
     GW_CHECK(&scene_at(99) == &scene_at(0));
 
     grwave_ctx* ctx = grwave_create(48000, kN);
@@ -407,16 +412,16 @@ GW_TEST(stage_safe_area_hud_type_and_signal_lost_track) {
         if (vp.w >= 1196.0f) GW_CHECK_MSG(g.px * g.dpr >= 2.0f - 1e-4f, "%.0fx%.0f font px %f", vp.w, vp.h, g.px * g.dpr);
         const float dev = g.px * g.dpr;
         GW_CHECK_MSG(std::fabs(dev - std::floor(dev + 0.5f)) < 1e-4f, "font px not on the device grid %f", dev);
-        for (int oi = 0; oi <= 4; ++oi) {
-            for (int bi = 0; bi <= 20; ++bi) {
-                const float open = 0.25f * static_cast<float>(oi), bleed = 0.05f * static_cast<float>(bi);
-                const Rect b = stage::body(g, open, bleed);
-                const float top = g.st.y + stage::header_h(bleed) * g.u;
-                const float bot = g.st.bottom() - stage::footer_h(bleed) * g.u;
-                GW_CHECK_MSG(b.y >= top - 1e-3f && b.bottom() <= bot + 1e-3f, "%.0fx%.0f open %.2f bleed %.2f body %f..%f strips %f..%f",
-                             vp.w, vp.h, open, bleed, b.y, b.bottom(), top, bot);
-            }
-        }
+        // Phase 2c: the body is the face's stage window in every state: under the tab, above the
+        // spectrum strip, between the wings, on whole device pixels.
+        const Rect b = stage::body(g);
+        GW_CHECK_MSG(b.y >= g.sy(face::kTab.bottom()) - 1e-3f && b.bottom() <= g.sy(face::kStrip.y) + 1e-3f &&
+                         b.x >= g.sx(face::kWingL.right()) - 1e-3f && b.right() <= g.sx(face::kWingR.x) + 1e-3f,
+                     "%.0fx%.0f body %f,%f %fx%f", vp.w, vp.h, b.x, b.y, b.w, b.h);
+        const float bx = b.x * g.dpr, by = b.y * g.dpr;
+        GW_CHECK(std::fabs(bx - std::floor(bx + 0.5f)) < 1e-3f && std::fabs(by - std::floor(by + 0.5f)) < 1e-3f);
+        // a face text line fits the tab
+        GW_CHECK_MSG(7.0f * g.px <= face::kTab.h * g.u + 1e-3f, "%.0fx%.0f text %f tab %f", vp.w, vp.h, 7.0f * g.px, face::kTab.h * g.u);
     }
 
     grwave_ctx* ctx = grwave_create(48000, kN);
@@ -456,7 +461,7 @@ GW_TEST(stage_safe_area_hud_type_and_signal_lost_track) {
     grwave_frame(ctx, 1.0f / 60.0f, 1);
     GW_CHECK(grwave_show_state(ctx)[5] == static_cast<float>(kPhaseLive));
     GW_CHECK(strings_have("Next Track") && !strings_have("Ended Track"));
-    GW_CHECK(has("00:00 / 01:30"));
+    GW_CHECK(has("/ 01:30"));
     ctx->text_sink = nullptr;
     grwave_destroy(ctx);
 }

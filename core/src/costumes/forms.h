@@ -8,6 +8,7 @@
 #include "costumes/archetype.h"
 #include "render/drawlist.h"
 #include "render/geom.h"
+#include "render/text_format.h"
 #include "render/theme_slots.h"
 
 namespace grwave {
@@ -65,6 +66,33 @@ void scope(DrawList& dl, const Look& k, Rect plot, const ScopeTraces& tr);
 
 // Peak-burst particles for POSSESSED (called by spectrum()); exposed for tests.
 void burst(DrawList& dl, const Look& k, Rect plot, const float* peaks, int count);
+
+// ---- Phase 2c P-A additions (face) ---------------------------------------------------------------
+// One channel wing (forms_wing.cpp). rows rows from top to bottom in area; row i is centred on the
+// area's vertical axis with half-width width[i] * reach, where reach = 0.5 * area.w - 3 * hair.
+// width 0..1 is the channel envelope (data never lies: the form changes the row's shape, never its
+// extent). heat 0..1 marks rows that carry a hit. side 0 = left (data slot primary), 1 = right
+// (secondary). DORMANT draws flat rows; the archetype form (chosen by the rail form id: ribs,
+// papel picado, talisman strips, shide) grows in with k.r2.
+void wing(DrawList& dl, const Look& k, Rect area, const float* width, const float* heat, int rows, int side);
+// Half-width in CSS px of a wing row at envelope 1 for area (shared with the face's fixed edge ticks).
+float wing_reach(Rect area, const Look& k);
+
+// Telemetry bay (forms_bay.cpp): 7-segment play time with a colon that blinks only while playing,
+// LO / MD / HI bars, correlation bar, pan cursor, clip latches. u = CSS px per stage unit, px = pixel
+// font size. Adapted from the author's prior MIT project (see README Provenance).
+struct BayIn {
+    float position_s = 0.0f;
+    float duration_s = 0.0f;
+    bool playing = false;
+    float lo = 0.0f, md = 0.0f, hi = 0.0f;   // 0..1
+    float corr = 1.0f;                       // -1..1
+    float pan = 0.0f;                        // -1..1
+    bool clip_l = false, clip_r = false;
+    float px = 1.0f;
+    TextBuf* sink = nullptr;
+};
+void bay(DrawList& dl, const Look& k, Rect box, float u, const BayIn& in);
 
 }  // namespace forms
 }  // namespace grwave

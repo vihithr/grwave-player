@@ -33,14 +33,15 @@ public:
     // bands: kBandCount values 0..1; levels: [rmsL, rmsR, peakL, peakR] 0..1. Either may be null
     // (missing analysis is silence), and non-finite values are treated as 0.
     // playing: false when paused or stopped (drive is forced to 0 so the state releases).
+    // phrase_lift: Features::phrase_lift (0.5 = flat); a building phrase pushes the drive up, a fading one down.
     void step(const float* bands, const float* levels, float dt, bool playing, bool reduced_motion,
-              const ActivationParams& p);
+              const ActivationParams& p, float phrase_lift = 0.5f);
 
     const ActivationOut& out() const { return out_; }
 
 private:
     void update_signals(const float* bands, const float* levels, float dt, bool playing,
-                        const ActivationParams& p);
+                        const ActivationParams& p, float phrase_lift);
     void update_machine(float dt, bool playing, bool reduced_motion, const ActivationParams& p);
 
     ActivationOut out_;

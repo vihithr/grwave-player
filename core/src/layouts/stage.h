@@ -1,7 +1,7 @@
-// The stage (visual-design.md §0): one 960 x 540 logical canvas, scaled to fit the viewport and
-// letterboxed on the LAB background. Fixed header strip (mark, scene, archetype, state) and footer
-// strip (track, progress, time, mode) frame every scene the same way; the body between them
-// changes with the activation state (DORMANT inset -> MANIFEST open -> POSSESSED full bleed).
+// The stage (visual-design.md §0, §0a): one 960 x 540 logical canvas, scaled to fit the viewport and
+// letterboxed on the LAB background. Phase 2c: the player face (layouts/face.h) is drawn around a
+// fixed stage window that hosts the active scene; this module keeps the fit, the backdrop and the
+// in-window overlays (boot, SIGNAL LOST, hold plate, scene title card).
 #pragma once
 
 #include "costumes/forms.h"
@@ -36,24 +36,17 @@ struct Geo {
 
 Geo fit(Rect vp, float dpr);
 
-// Header / footer strip heights in units for a bleed amount.
-float header_h(float bleed);
-float footer_h(float bleed);
+// Scene body in CSS px: the face's stage window (fixed in every state; scenes never draw outside it).
+Rect body(const Geo& g);
 
-// Scene body in CSS px for the framing (open 0..1, bleed 0..1).
-Rect body(const Geo& g, float open, float bleed);
-
-// Letterbox, stage screen and the per-state body frame. Drawn before the scene.
+// Letterbox, stage screen and the DORMANT window graticule. Drawn before the face and the scene.
 void backdrop(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, Rect body, const forms::Look& k);
 
-// Boot, SIGNAL LOST, standby and the scene title card, inside body. Returns true when the
+// Boot, SIGNAL LOST, standby and the scene title card, inside body. replaces_scene is true when the
 // overlay replaces the scene this frame (boot / lost).
 bool replaces_scene(const ShowOut& sh);
 void overlay(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, const Scene& scene, Rect body,
              const forms::Look& k);
-
-// Header and footer strips. Drawn last, never covered.
-void hud(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, const Scene& scene, const forms::Look& k);
 
 }  // namespace stage
 }  // namespace grwave

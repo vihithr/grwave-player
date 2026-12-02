@@ -14,6 +14,12 @@
 //   hasV3                        true when the module exports the ABI v3 scene / Show calls
 //   sceneCount(), sceneName(i), sceneCode(i), setScene(i), setShow(on)
 //   showState()   [scene, prev, cut_t, show_mode, scene_elapsed_s, phase 0 idle/1 boot/2 live/3 lost, phase_t, cuts, boundary_cuts]
+//   hasV4                        true when the module exports the ABI v4 face calls
+//   setOverview(peaks, points)   whole-track [peakL, peakR] pairs 0..1 (points 0 clears)
+//   setPlaylist(items, current)  canvas track list, items [{title, duration}]
+//   pageBy(delta)                turn the canvas list page (+1 / -1)
+//   hitTest(x, y)                {kind: 'none'|'track'|'seek'|'page', index, t} at CSS px
+//   (reset() keeps the overview and the playlist; they are re-sent after a sample-rate change)
 //   destroy()
 //
 // ABI v2 calls are feature-detected: on an ABI v1 module they are no-ops and activation() /
@@ -30,6 +36,10 @@ const BAND_COUNT = 43;
 const ACTIVATION_FLOATS = 8;
 const STAGE_FLOATS = 5;
 const SHOW_FLOATS = 9;
+const OVERVIEW_MAX_POINTS = 1024;
+const PLAYLIST_BYTES = 16384;
+const PLAYLIST_MAX_ITEMS = 256;
+const HIT_KINDS = ['none', 'track', 'seek', 'page'];
 
 // Shared idle values for cores without ABI v2. Never written.
 const IDLE_ACTIVATION = new Float32Array(ACTIVATION_FLOATS);
@@ -72,6 +82,12 @@ export class WasmCore {
       && typeof m._grwave_scene_count === 'function'
       && typeof m._grwave_scene_name === 'function'
       && typeof m._grwave_show_state === 'function';
+    this.hasV4 = typeof m._grwave_set_overview === 'function'
+      && typeof m._grwave_overview_buffer === 'function'
+      && typeof m._grwave_set_playlist === 'function'
+      && typeof m._grwave_playlist_buffer === 'function'
+      && typeof m._grwave_playlist_page === 'function'
+      && typeof m._grwave_hit_test === 'function';
     this._sceneNames = null;
     this.titlePtr = m._malloc(TITLE_CAP);
     this._title = null;
@@ -108,6 +124,9 @@ export class WasmCore {
     }
     if (this.hasV2) m._grwave_set_archetype(this.ctx, c.archetype);
     if (this.hasV3) m._grwave_set_scene(this.ctx, c.scene);
+    // ABI v4 data lives in the context: re-send it to the new one.
+    if (c.overview) this._applyOverview();
+    if (c.playlist) this._applyPlaylist();
     this._title = null;
   }
 
@@ -213,6 +232,67 @@ export class WasmCore {
     const v = this._view('show', this.m._grwave_show_state(this.ctx), SHOW_FLOATS);
     this._cfg.scene = v[0] | 0;
     return v;
+  }
+
+  // -- ABI v4: the player face (overview, canvas track list, hit test). No-ops on older modules. ----
+
+  /** Whole-track overview: `peaks` holds `points` pairs [peakL, peakR] 0..1 (<= 1024). points 0 clears. */
+  setOverview(peaks, points) {
+    let n = points | 0;
+    if (n < 0) n = 0;
+    if (n > OVERVIEW_MAX_POINTS) n = OVERVIEW_MAX_POINTS;
+    if (!peaks || peaks.length < 2 * n) n = peaks ? peaks.length >> 1 : 0;
+    this._cfg.overview = n > 0 ? Float32Array.from(peaks.subarray ? peaks.subarray(0, 2 * n) : peaks.slice(0, 2 * n)) : null;
+    this._applyOverview();
+  }
+
+  _applyOverview() {
+    if (!this.hasV4) return;
+    const m = this.m;
+    const ov = this._cfg.overview;
+    const n = ov ? ov.length >> 1 : 0;
+    if (n > 0) m.HEAPF32.set(ov, m._grwave_overview_buffer(this.ctx) >> 2);
+    m._grwave_set_overview(this.ctx, n);
+  }
+
+  /** Canvas track list: items [{title, duration}], current index (-1 none). */
+  setPlaylist(items, current) {
+    this._cfg.playlist = { items: Array.isArray(items) ? items : [], current: current | 0 };
+    this._applyPlaylist();
+  }
+
+  _applyPlaylist() {
+    if (!this.hasV4 || !this._cfg.playlist) return;
+    const m = this.m;
+    const { items, current } = this._cfg.playlist;
+    let text = '';
+    let bytes = 0;
+    const cap = PLAYLIST_BYTES - 1;
+    for (let i = 0; i < items.length && i < PLAYLIST_MAX_ITEMS; i++) {
+      const it = items[i] || {};
+      const dur = Number.isFinite(it.duration) && it.duration > 0 ? it.duration.toFixed(2) : '0';
+      const line = `${dur}\t${String(it.title ?? '').replace(/[\t\n\r\0]/g, ' ')}\n`;
+      const lb = m.lengthBytesUTF8(line);
+      if (bytes + lb > cap) break;   // whole items only
+      text += line;
+      bytes += lb;
+    }
+    const ptr = m._grwave_playlist_buffer(this.ctx);
+    m.stringToUTF8(text, ptr, PLAYLIST_BYTES);
+    m._grwave_set_playlist(this.ctx, bytes, current);
+  }
+
+  /** Turn the canvas track list page by delta (+1 / -1). */
+  pageBy(delta) {
+    if (this.hasV4) this.m._grwave_playlist_page(this.ctx, delta > 0 ? 1 : delta < 0 ? -1 : 0);
+  }
+
+  /** Canvas click mapping (CSS px relative to the canvas) -> {kind: 'none'|'track'|'seek'|'page', index, t}. */
+  hitTest(x, y) {
+    if (!this.hasV4) return { kind: 'none', index: -1, t: 0 };
+    const p = this.m._grwave_hit_test(this.ctx, x, y) >> 2;
+    const h = this.m.HEAPF32;
+    return { kind: HIT_KINDS[h[p] | 0] || 'none', index: h[p + 1] | 0, t: h[p + 2] };
   }
 
   setTrackInfo(title, positionS, durationS) {

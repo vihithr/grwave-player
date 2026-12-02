@@ -13,6 +13,7 @@
 #include "dynamics/activation.h"
 #include "dynamics/afterimage.h"
 #include "dynamics/ballistics.h"
+#include "layouts/face.h"
 #include "render/drawlist.h"
 #include "render/text_format.h"
 #include "scenes/scene.h"
@@ -85,4 +86,28 @@ struct grwave_ctx {
     char lost_title[grwave::kTitleCapacity] = {};
     int lost_title_len = 0;
     float lost_duration_s = 0.0f;
+
+    // ---- Phase 2c P-A: the player face (ABI v4). Overview and playlist survive grwave_reset().
+    grwave::face::State face;
+    float overview[2 * grwave::face::kOverviewMaxPoints] = {};
+    int overview_points = 0;
+    char playlist[grwave::face::kPlaylistBytes + 1] = {};
+    grwave::face::Item pl_items[grwave::face::kPlaylistMaxItems] = {};
+    int pl_count = 0;
+    int pl_current = -1;
+    int pl_page = 0;
+    int lost_current = -1;        // playlist index of the track SIGNAL LOST names
+    float hit_abi[3] = {0, -1, 0};
+
+    grwave::face::Data face_data() const {
+        grwave::face::Data d;
+        d.overview = overview;
+        d.overview_points = overview_points;
+        d.text = playlist;
+        d.items = pl_items;
+        d.count = pl_count;
+        d.current = show.out().phase == grwave::kPhaseLost ? lost_current : pl_current;
+        d.page = pl_page;
+        return d;
+    }
 };

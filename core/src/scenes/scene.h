@@ -53,4 +53,8 @@ extern const Scene kSceneGate;          // S-06  scenes/gate.cpp
 int scene_count();
 const Scene& scene_at(int i);
 
+// ---- Phase 2c P-C additions (end of contract): scenes inherited from the author's prior project
+extern const Scene kSceneEvpRecorder;      // S-07  scenes/evp_recorder.cpp
+extern const Scene kSceneSpectralRecord;   // S-08  scenes/spectral_record.cpp
+
 }  // namespace grwave

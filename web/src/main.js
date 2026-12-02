@@ -11,6 +11,7 @@ import { Controls } from './ui/controls.js';
 import { ArchetypePicker } from './ui/archetype-picker.js';
 import { ScenePicker } from './ui/scene-picker.js';
 import { Rail } from './ui/rail.js';
+import { CanvasInput } from './ui/canvas-input.js';
 
 const SAMPLE_RATE = 44100;
 const MAX_DT = 0.1;
@@ -44,7 +45,12 @@ async function boot() {
 
   const engine = new Engine({
     sampleRate: SAMPLE_RATE,
-    onContext: (ctx) => core.setSampleRate(ctx.sampleRate),
+    // A new sample rate re-creates the core context, which drops what the host sent it.
+    onContext: (ctx) => {
+      const rate = core.sampleRate;
+      core.setSampleRate(ctx.sampleRate);
+      if (core.sampleRate !== rate) player.syncCore();
+    },
   });
   const playlist = new Playlist();
   const player = new Player({ engine, core, playlist });
@@ -52,6 +58,7 @@ async function boot() {
   const picker = new ArchetypePicker(doc, core, { palette });
   const scenes = new ScenePicker(doc, core);
   const rail = new Rail(doc);
+  const canvasInput = new CanvasInput(canvas, core, player);
   controls.onMessageShown = () => rail.wake();
 
   // -- viewport ---------------------------------------------------------
@@ -93,6 +100,7 @@ async function boot() {
     try {
       const state = engine.state;
       if (state === STATE.PLAYING) engine.pull(core.inputL, core.inputR);
+      else { core.inputL.fill(0); core.inputR.fill(0); } // paused / stopped: feed silence, the core decays or freezes
       const pos = engine.position;
       const dur = engine.duration;
 
@@ -105,6 +113,7 @@ async function boot() {
       picker.update(now);
       scenes.update(now);
       rail.update(now);
+      canvasInput.update();
     } catch (err) {
       if (errors++ < 3) console.error('GRwave frame error', err);
     }
@@ -119,7 +128,7 @@ async function boot() {
   }, 1200);
 
   // Debug / test handle (read-only use).
-  window.__grwave = { core, engine, player, painter, picker, scenes, rail };
+  window.__grwave = { core, engine, player, painter, picker, scenes, rail, canvasInput };
 }
 
 boot().catch((err) => {

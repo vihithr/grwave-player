@@ -17,7 +17,7 @@
 
     <!-- The stage: one canvas. The core draws the 960x540 show, HUD included; the painter letterboxes it. -->
     <section class="stage" id="stage" aria-label="Stage">
-      <canvas id="face" role="img" aria-label="Stage: the instrument draws the music as a scene with spectrum, levels and the active costume"></canvas>
+      <canvas id="face" role="group" tabindex="0" aria-label="Player face: track list, overview, spectrum and channel levels. Click a track to play it, click the overview to seek. Enter plays the current track."></canvas>
     </section>
 
     <noscript><p class="noscript">GRʷAVE needs JavaScript to summon sound.</p></noscript>
@@ -48,10 +48,10 @@
         </div>
 
         <div class="grp grp-tape">
-          <p class="now" id="now"><span class="now-label" id="now-label">NOW SUMMONING</span> <span class="now-title" id="now-title">silence</span></p>
+          <!-- The canvas shows title and time; this line is for screen readers only. -->
+          <p class="sr-only" id="now" role="status"><span id="now-label">NOW SUMMONING</span> <span id="now-title">silence</span></p>
           <div class="tape-row">
             <input type="range" class="slider seek" id="seek" min="0" max="1000" step="1" value="0" disabled aria-label="Seek" title="Seek (Left / Right)">
-            <output class="readout" id="time" aria-live="off" aria-label="Elapsed and total time">00:00 / --:--</output>
           </div>
         </div>
 

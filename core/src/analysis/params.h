@@ -34,6 +34,9 @@ struct ActivationParams {
     float w_hi = 0.36f;
     float w_onset = 0.11f;
     float w_width = 0.05f;
+    // Phase 2c: a building phrase (phrase_lift > 0.5) adds up to w_lift to the drive; a fading one adds nothing
+    // (symmetric lift made DORMANT share and transitions grow in the offline runs, see the P-B report).
+    float w_lift = 0.30f;
     float onset_norm = 3.0f;
 
     // energy_n = energy_abs_mix * map(energy) + (1 - energy_abs_mix) * relative loudness.

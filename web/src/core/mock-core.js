@@ -56,6 +56,10 @@ export class MockCore {
   setParam(id, value) { if (id === 6) this._time = value; }
   setArchetype() {}
   setContest() {}
+  // ABI v4 face data: the backup face has no overview or canvas list (no hitTest: the canvas stays inert).
+  setOverview() {}
+  setPlaylist() {}
+  pageBy() {}
   setTrackInfo(title, positionS, durationS) {
     this._title = title;
     this._pos = positionS;

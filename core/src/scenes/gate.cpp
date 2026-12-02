@@ -9,15 +9,20 @@
 //   low         depth breathes: spacing of the receding frames behind the opening
 //   flux        speed of the motes flowing out through the opening
 //   surge       POSSESSED: the opening floods with light, beams leave through the door gap
+//   Phase 2c:   the whole structure breathes with low_hold (scale 0.94 .. 1.0), a light burst of rays
+//               through the opening on low_hit (ray length = the kick), motes surge on the hit; pause
+//               freezes motes and sway, seek drops the motes.
 // The structure comes from archetype data (field form, corner glyph, rail form, palette):
 // alchemy circle, arch of flags, seal frame, torii. DORMANT shows a neutral lab portal.
 // Layout is fitted into SceneCtx::body (design box 940 x 450 units); nothing is drawn outside it.
 #include <cmath>
 
+#include "dynamics/clock.h"
 #include "render/pixel_font.h"
 #include "render/shapes.h"
 #include "render/theme_slots.h"
 #include "scenes/scene.h"
+#include "scenes/scene_kit.h"
 
 namespace grwave {
 
@@ -44,6 +49,8 @@ struct Mem {
     unsigned rng;
     int next;
     Mote motes[kMotes];
+    ElasticClock clock;
+    int prev_beat;
 };
 static_assert(sizeof(Mem) <= kSceneMemBytes, "gate state exceeds scene memory");
 
@@ -54,6 +61,8 @@ void reset(void* mem) {
     m->rng = 0x51a7eu;
     m->next = 0;
     for (Mote& o : m->motes) o = Mote{0.0f, -1.0f, 0.0f};
+    m->clock.reset();
+    m->prev_beat = -1;
 }
 
 float rnd(Mem& m) {
@@ -374,7 +383,7 @@ void structure(const Pen& p, int form, float la, float fa) {
 
 // ---- state --------------------------------------------------------------------------------------
 
-void step(Mem& m, const Features& ft, const forms::Look& k, float energy, float dt) {
+void step(Mem& m, const Features& ft, const forms::Look& k, float energy, float dt, float hit) {
     if (!(dt > 0.0f)) return;
     const float slow = k.reduced ? 4.0f : 1.0f;
     m.width += (clamp01(ft.width) - m.width) * (1.0f - std::exp(-dt / (0.35f * slow)));
@@ -391,7 +400,7 @@ void step(Mem& m, const Features& ft, const forms::Look& k, float energy, float 
         o.t = 0.02f;
         o.speed = 0.6f + 0.6f * rnd(m);
     }
-    const float v = (0.25f + 1.2f * m.flux + 0.8f * k.surge) * (k.reduced ? 0.3f : 1.0f);
+    const float v = (0.25f + 1.2f * m.flux + 0.8f * k.surge + 1.6f * hit) * (k.reduced ? 0.3f : 1.0f);
     for (Mote& o : m.motes) {
         if (o.t < 0.0f) continue;
         o.t += dt * v * o.speed;
@@ -416,11 +425,18 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     static const Features kNoFeat{};
     const Features& ft = f.feat ? *f.feat : kNoFeat;
     Mem& m = *static_cast<Mem*>(c.mem);
-    step(m, ft, k, f.energy, c.dt);
+    const kit::Music mu = kit::read(f, c.dt, &m.prev_beat);
+    if (mu.jumped)
+        for (Mote& o : m.motes) o.t = -1.0f;   // seek: drop the trail of motes
+    k.time = m.clock.t;
+    m.clock.step(mu.dt, mu.playing, 1.0f, 0.6f, mu.hold, 1.5f, mu.hit);
+    step(m, ft, k, f.energy, mu.dt, mu.hit);
 
     const int form = k.a->field;
     Geo g;
-    g.S = minf(body.w / kFitW, body.h / kFitH);
+    // the gate breathes: held low end and kicks scale the whole structure (fits the body at 1.0)
+    const float breath = k.reduced ? 1.0f : 0.94f + 0.04f * mu.hold + 0.02f * mu.hit;
+    g.S = minf(body.w / kFitW, body.h / kFitH) * breath;
     g.cx = body.cx();
     {   // centre the structure (rays, corner glyphs and rail included) vertically in the body
         const Rect fb = frame_box(form);
@@ -470,6 +486,23 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     if (k.flash > 0.01f && !k.reduced) {
         k.color(dl, kSlotFlash, 0.14f * k.flash);
         dl.rect(g.X(-half), g.Y(-kH), 2.0f * half * g.S, 2.0f * kH * g.S);
+    }
+    // ---- low_hit: a light burst through the opening, ray length = the kick (geometry, not a wash)
+    if (mu.hit > kit::kHitOn && !k.reduced) {
+        const float len = 40.0f + 150.0f * mu.hit;
+        const int slot = k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk;
+        dl.set_glow(0.4f * k.r2 + 0.6f * k.surge);
+        k.color(dl, slot, 0.25f + 0.6f * mu.hit);
+        for (int i = 0; i < 24; ++i) {
+            const float a = kTau * (static_cast<float>(i) + 0.5f) / 24.0f;
+            const float r0 = 18.0f, r1 = minf(len, (i % 2 ? 0.7f : 1.0f) * len);
+            const float sy = std::sin(a), cxa = std::cos(a);
+            const float lim = std::fabs(sy) > 1e-3f ? (kH + 6.0f) / std::fabs(sy) : 1e9f;   // stay in the opening
+            const float re = minf(r1, minf(lim, (half + 4.0f) / maxf(1e-3f, std::fabs(cxa))));
+            if (re <= r0) continue;
+            pen.line(cxa * r0, sy * r0, cxa * re, sy * re, maxf(k.hair, (i % 2 ? 1.0f : 2.0f) * g.S));
+        }
+        dl.set_glow(0.0f);
     }
 
     // ---- motes flowing out (behind the doors, the structure and the data)

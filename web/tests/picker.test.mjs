@@ -289,4 +289,74 @@ assert.equal(chassis.dataset.archetype, 'C-01');
   assert.equal(rail.idle, false);
 }
 
+// -- CanvasInput: hitTest dispatch ----------------------------------------------------------------
+{
+  const { CanvasInput, dispatchHit } = await import('../src/ui/canvas-input.js');
+  const calls = [];
+  const mkPlayer = (over = {}) => ({
+    index: 1, loading: false, items: [{}, {}, {}],
+    engine: { buffer: {}, duration: 200 },
+    playIndex: (i) => calls.push(['play', i]),
+    togglePlay: () => calls.push(['toggle']),
+    seekTo: (s) => calls.push(['seek', s]),
+    ...over,
+  });
+  const pageCalls = [];
+  const mcore = { pageBy: (d) => pageCalls.push(d) };
+
+  assert.equal(dispatchHit({ kind: 'track', index: 2, t: 0 }, mkPlayer(), mcore), 'track');
+  assert.deepEqual(calls.splice(0), [['play', 2]]);
+  dispatchHit({ kind: 'track', index: 1, t: 0 }, mkPlayer(), mcore);
+  assert.deepEqual(calls.splice(0), [['toggle']], 'the loaded track toggles play / pause');
+  dispatchHit({ kind: 'track', index: 1, t: 0 }, mkPlayer({ engine: { buffer: null, duration: 0 } }), mcore);
+  assert.deepEqual(calls.splice(0), [['play', 1]], 'nothing loaded: play it');
+  assert.equal(dispatchHit({ kind: 'track', index: 9, t: 0 }, mkPlayer(), mcore), 'none', 'index out of range');
+  assert.equal(dispatchHit({ kind: 'seek', index: -1, t: 0.25 }, mkPlayer(), mcore), 'seek');
+  assert.deepEqual(calls.splice(0), [['seek', 50]]);
+  dispatchHit({ kind: 'seek', index: -1, t: 7 }, mkPlayer(), mcore);
+  assert.deepEqual(calls.splice(0), [['seek', 200]], 't is clamped to 0..1');
+  assert.equal(dispatchHit({ kind: 'seek', index: -1, t: 0.5 }, mkPlayer({ engine: { buffer: null, duration: 0 } }), mcore), 'none');
+  assert.equal(dispatchHit({ kind: 'page', index: -1, t: 0 }, mkPlayer(), mcore), 'page');
+  dispatchHit({ kind: 'page', index: 1, t: 0 }, mkPlayer(), mcore);
+  assert.deepEqual(pageCalls, [-1, 1]);
+  assert.equal(dispatchHit({ kind: 'page', index: 1, t: 0 }, mkPlayer(), {}), 'none', 'core without pageBy');
+  assert.equal(dispatchHit({ kind: 'none', index: -1, t: 0 }, mkPlayer(), mcore), 'none');
+  assert.equal(dispatchHit(null, mkPlayer(), mcore), 'none');
+  assert.deepEqual(calls, []);
+
+  // wiring: CSS px relative to the canvas, one hover test per frame, no hitTest => inert
+  const canvas = makeEl('canvas');
+  canvas.getBoundingClientRect = () => ({ left: 100, top: 50 });
+  canvas.style = {};
+  const hits = [];
+  const hcore = { hitTest: (x, y) => { hits.push([x, y]); return x < 50 ? { kind: 'track', index: 2, t: 0 } : { kind: 'none', index: -1, t: 0 }; } };
+  const input = new CanvasInput(canvas, hcore, mkPlayer());
+  canvas.emit('click', { clientX: 130, clientY: 80 });
+  assert.deepEqual(hits.splice(0), [[30, 30]]);
+  assert.deepEqual(calls.splice(0), [['play', 2]]);
+  canvas.emit('pointermove', { clientX: 110, clientY: 60, pointerType: 'mouse' });
+  canvas.emit('pointermove', { clientX: 120, clientY: 70, pointerType: 'mouse' });
+  assert.deepEqual(hits, [], 'moves only record the point');
+  input.update();
+  assert.deepEqual(hits.splice(0), [[20, 20]], 'one test per frame, latest point');
+  assert.equal(canvas.dataset.hit, 'true');
+  input.update();
+  assert.deepEqual(hits, [], 'no move, no test');
+  canvas.emit('pointermove', { clientX: 300, clientY: 70, pointerType: 'mouse' });
+  input.update();
+  assert.equal(canvas.dataset.hit, undefined);
+  canvas.emit('pointermove', { clientX: 110, clientY: 70, pointerType: 'touch' });
+  input.update();
+  assert.equal(hits.length, 1, 'touch moves are ignored (only the mouse move above was tested)');
+  let prevented = false;
+  canvas.emit('keydown', { key: 'Enter', preventDefault() { prevented = true; } });
+  assert.deepEqual(calls.splice(0), [['play', 1]]);
+  assert.ok(prevented);
+  const inert = new CanvasInput(makeEl('c2'), {}, mkPlayer());
+  inert.canvas.getBoundingClientRect = () => ({ left: 0, top: 0 });
+  inert.canvas.emit('click', { clientX: 1, clientY: 1 });
+  inert.update();
+  assert.deepEqual(calls, []);
+}
+
 console.log('picker.test: OK');

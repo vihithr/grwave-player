@@ -13,6 +13,8 @@ set(GRWAVE_EXPORTS
   _grwave_bands _grwave_band_peaks _grwave_levels
   _grwave_set_archetype _grwave_activation _grwave_stage
   _grwave_set_scene _grwave_scene_count _grwave_scene_name _grwave_scene_code _grwave_show_state
+  _grwave_overview_buffer _grwave_set_overview _grwave_playlist_buffer _grwave_set_playlist
+  _grwave_playlist_page _grwave_hit_test
   _malloc _free
 )
 list(JOIN GRWAVE_EXPORTS "," GRWAVE_EXPORTS_CSV)

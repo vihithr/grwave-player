@@ -12,6 +12,9 @@
 using namespace grwave;
 
 static_assert(GRWAVE_BAND_COUNT == kBandCount, "band count mismatch");
+static_assert(GRWAVE_OVERVIEW_MAX_POINTS == face::kOverviewMaxPoints, "overview size mismatch");
+static_assert(GRWAVE_PLAYLIST_BYTES == face::kPlaylistBytes, "playlist size mismatch");
+static_assert(GRWAVE_PLAYLIST_MAX_ITEMS == face::kPlaylistMaxItems, "playlist items mismatch");
 
 namespace {
 
@@ -75,10 +78,17 @@ void build_stage(grwave_ctx* ctx, const Frame& f, float dt) {
     forms::Look old = cur;
     old.a = &archetype(stg.prev);
 
-    const Rect body = stage::body(g, sh.open, sh.bleed);
+    const Rect body = stage::body(g);
     stage::backdrop(dl, g, f, sh, body, cur);
     // Flat by default: no glow in DORMANT, a little in AWAKE / MANIFEST, full only in POSSESSED.
     dl.set_glow_scale(0.15f * cur.r1 + 0.35f * cur.r2 + 0.5f * cur.surge);
+    // The player face around the stage window; its motion runs on the face clock (frozen while paused).
+    {
+        forms::Look fk = cur;
+        fk.time = ctx->face.clock;
+        face::draw(dl, g, f, sh, scene, fk, ctx->face, ctx->face_data());
+        dl.set_glow(0.0f);
+    }
 
     if (!stage::replaces_scene(sh) && scene.build) {
         // Scene state advances once per frame: when the stage builds the scene twice (wipe or
@@ -141,7 +151,18 @@ void build_stage(grwave_ctx* ctx, const Frame& f, float dt) {
         dl.rect(g.st.x, g.st.y, g.st.w, g.st.h);
     }
     stage::overlay(dl, g, f, sh, scene, body, cur);
-    stage::hud(dl, g, f, sh, scene, cur);
+}
+
+// ---- ABI v4 helpers (P-A) ---------------------------------------------------------------------------
+
+void face_step(grwave_ctx* ctx, float dt, int state) {
+    if (state == 0) ctx->face.reset();   // stopped: no trails
+    face::step(ctx->face, ctx->feat, dt, state == 1, ctx->params.reduced_motion);
+}
+
+void face_reset(grwave_ctx* ctx, bool entering_lost) {
+    ctx->face.reset();
+    if (entering_lost) ctx->lost_current = ctx->pl_current;
 }
 
 }  // namespace
@@ -225,6 +246,7 @@ void grwave_reset(grwave_ctx* ctx) {
         ctx->lost_title_len = ctx->title_len;
         ctx->lost_duration_s = ctx->duration_s;
     }
+    face_reset(ctx, !was_lost && ctx->show.out().phase == kPhaseLost);
     ctx->reset_scene();
     ctx->publish_outputs();
 }
@@ -253,14 +275,20 @@ void grwave_frame(grwave_ctx* ctx, float dt, int state) {
 
     const float* lv = ctx->ballistics.levels();
     const bool playing = state == 1;
-    ctx->features.step(ctx->ballistics.bands(), lv, l, r, ctx->window, ctx->analyzer.edges_hz(), dt, playing, ctx->feat);
+    // ---- P-B block (Phase 2c transport rules): stop clears, pause decays, a seek clears the envelopes
+    ctx->features.set_sample_rate(ctx->sample_rate);
+    if (state == 0) ctx->features.reset(ctx->feat);   // stopped: clear every envelope and the tempo lock
+    ctx->features.step(ctx->ballistics.bands(), lv, l, r, ctx->window, ctx->analyzer.edges_hz(), dt, playing, ctx->feat,
+                       ctx->position_s);
     if (state == 0) ctx->activation.reset();   // stopped: snap to DORMANT, clear every envelope
-    else ctx->activation.step(ctx->ballistics.bands(), lv, dt, playing, p.reduced_motion, p.act);
+    else ctx->activation.step(ctx->ballistics.bands(), lv, dt, playing, p.reduced_motion, p.act, ctx->feat.phrase_lift);
+    // ---- end P-B block
     const ActivationOut& ao = ctx->activation.out();
     ctx->contest.step(dt, ao.onset, ao.energy, playing, p.reduced_motion, p.contest);
     if (ctx->show.step(dt, state, ctx->feat, ao, ctx->contest.out(), scene_count(), p.reduced_motion, p.show))
         ctx->reset_scene();
     ctx->publish_outputs();
+    face_step(ctx, dt, state);
     const float signal_unit = db_to_unit(p.signal_lamp_db, p.level_db_floor);
 
     Frame f;
@@ -336,5 +364,58 @@ const char* grwave_scene_code(grwave_ctx* ctx, int scene_index) {
 }
 
 const float* grwave_show_state(grwave_ctx* ctx) { return ctx ? ctx->show_abi : nullptr; }
+
+// ---- ABI v4 (Phase 2c): the player face ------------------------------------------------------------
+
+float* grwave_overview_buffer(grwave_ctx* ctx) { return ctx ? ctx->overview : nullptr; }
+
+void grwave_set_overview(grwave_ctx* ctx, int points) {
+    if (!ctx) return;
+    if (points < 0) points = 0;
+    if (points > face::kOverviewMaxPoints) points = face::kOverviewMaxPoints;
+    for (int i = 0; i < 2 * points; ++i) {   // the host wrote the buffer: sanitise in place
+        const float v = ctx->overview[i];
+        ctx->overview[i] = finite(v) ? clamp01(v < 0.0f ? -v : v) : 0.0f;
+    }
+    ctx->overview_points = points;
+}
+
+char* grwave_playlist_buffer(grwave_ctx* ctx) { return ctx ? ctx->playlist : nullptr; }
+
+void grwave_set_playlist(grwave_ctx* ctx, int bytes, int current) {
+    if (!ctx) return;
+    if (bytes < 0) bytes = 0;
+    if (bytes > face::kPlaylistBytes) bytes = face::kPlaylistBytes;
+    // Never keep a partial UTF-8 sequence at the cut.
+    while (bytes > 0 && bytes < face::kPlaylistBytes && (static_cast<unsigned char>(ctx->playlist[bytes]) & 0xC0) == 0x80) --bytes;
+    ctx->playlist[bytes] = '\0';
+    ctx->pl_count = face::parse_playlist(ctx->playlist, bytes, ctx->pl_items, face::kPlaylistMaxItems);
+    const int cur = current >= 0 && current < ctx->pl_count ? current : -1;
+    if (cur != ctx->pl_current && cur >= 0) ctx->pl_page = cur / face::kListPage;   // the page follows the track
+    ctx->pl_current = cur;
+    const int pages = face::page_count(ctx->pl_count);
+    if (ctx->pl_page >= pages) ctx->pl_page = pages - 1;
+    if (ctx->pl_page < 0) ctx->pl_page = 0;
+}
+
+void grwave_playlist_page(grwave_ctx* ctx, int delta) {
+    if (!ctx) return;
+    const int pages = face::page_count(ctx->pl_count);
+    int p = ctx->pl_page + (delta > 0 ? 1 : (delta < 0 ? -1 : 0));
+    ctx->pl_page = p < 0 ? 0 : (p >= pages ? pages - 1 : p);
+}
+
+const float* grwave_hit_test(grwave_ctx* ctx, float x, float y) {
+    if (!ctx) return nullptr;
+    face::Hit h;
+    if (finite(x) && finite(y)) {
+        const stage::Geo g = stage::fit(Rect{0.0f, 0.0f, ctx->view_w, ctx->view_h}, ctx->dpr);
+        h = face::hit_test(g, ctx->face_data(), x, y);
+    }
+    ctx->hit_abi[0] = static_cast<float>(h.kind);
+    ctx->hit_abi[1] = static_cast<float>(h.index);
+    ctx->hit_abi[2] = h.t;
+    return ctx->hit_abi;
+}
 
 }  // extern "C"

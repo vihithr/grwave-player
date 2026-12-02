@@ -1,6 +1,10 @@
 // S-03 PROCESSION: a shadow-play parade on one horizon line.
 // Feature -> visual: beat -> a spirit figure enters; onset + crest at the beat -> its size;
 // flux -> walking pace of the whole parade; high -> lantern brightness and glow.
+// Phase 2c: once the tempo locks (bpm_conf >= 0.5) the parade travels one stride per beat, every figure's
+// footfall lands on the beat (shared gait pulled onto beat_phase, never jumping), a new marcher enters on
+// each downbeat and a footfall mark per beat (taller on the bar) rides the ground; low_hit steps the
+// horizon 1 -> 3 px. Unlocked it falls back to onset beats and flux pace. Pause freezes, seek drops the parade.
 // States: DORMANT hollow specimen markers on a ruled horizon; AWAKE a faint backlit screen,
 // filled silhouettes; MANIFEST the screen opens, figures take the archetype bar form / cap glyph,
 // the rail pattern hangs over the screen; POSSESSED the archetype emblem rises as a giant shadow
@@ -14,6 +18,7 @@
 #include "render/shapes.h"
 #include "render/theme_slots.h"
 #include "scenes/scene.h"
+#include "scenes/scene_kit.h"
 
 namespace grwave {
 
@@ -32,12 +37,26 @@ struct Figure {
     int live;
 };
 
+struct Mark {
+    float x;    // stage units from body.x (travels with the parade)
+    int bar;    // 1 = downbeat (long mark)
+    int live;
+};
+constexpr int kMarks = 40;
+constexpr float kStride = 30.0f;   // stage units the parade travels per beat when the tempo is locked
+
 struct State {
     Figure fig[kMaxFigures];
     float t;
     float last_spawn;
     float pace;
     int serial;
+    // Phase 2c: beat grid
+    Mark mark[kMarks];   // footfall marks on the ground, one per beat (long on the downbeat)
+    int mark_next;
+    float gait;          // shared gait phase when locked: footfalls land on the beat (|sin| = 0)
+    int prev_beat;
+    int locked;
 };
 static_assert(sizeof(State) <= kSceneMemBytes, "PROCESSION state exceeds scene memory");
 
@@ -88,22 +107,61 @@ void spawn(State& s, const Features& ft, float body_w_u) {
     f.live = 1;
 }
 
-void advance(State& s, const Frame& fr, const Features& ft, float dt, float body_w_u) {
+float wrap_pi(float a) {   // to -pi/2..pi/2 (the gait |sin| has period pi)
+    a = std::fmod(a + 0.5f * kPi, kPi);
+    if (a < 0.0f) a += kPi;
+    return a - 0.5f * kPi;
+}
+
+void advance(State& s, const Frame& fr, const Features& ft, const kit::Music& mu, float body_w_u) {
+    if (mu.jumped) {   // seek: the parade so far is a trail; clocks stay
+        for (Figure& f : s.fig) f.live = 0;
+        for (Mark& m : s.mark) m.live = 0;
+    }
+    const float dt = mu.dt;
     if (!(dt > 0.0f)) return;
     s.t += dt;
-    const float target = fr.reduced_motion ? 0.3f + 0.3f * unit(ft.flux) : 0.35f + 1.65f * unit(ft.flux);
+    s.locked = mu.locked ? 1 : 0;
+    float target;
+    if (mu.locked) {   // the parade travels one stride per beat
+        target = clampf(kStride * mu.bpm / 60.0f / kBasePace, 0.3f, 2.4f);
+        if (fr.reduced_motion) target *= 0.5f;
+    } else {
+        target = fr.reduced_motion ? 0.3f + 0.3f * unit(ft.flux) : 0.35f + 1.65f * unit(ft.flux);
+    }
     s.pace += (target - s.pace) * (1.0f - std::exp(-dt / 0.6f));
-    if (ft.beat && s.t - s.last_spawn >= kMinSpawnGap) {
+    // a new marcher on each bar once the tempo is locked, else on each onset beat
+    const bool enter = mu.locked ? mu.downbeat : ft.beat;
+    if (enter && s.t - s.last_spawn >= kMinSpawnGap) {
         spawn(s, ft, body_w_u);
         s.last_spawn = s.t;
     }
+    if (mu.beat) {   // a footfall mark at the entrance, long on the downbeat
+        Mark& m = s.mark[s.mark_next];
+        s.mark_next = (s.mark_next + 1) % kMarks;
+        m.x = 0.0f;
+        m.bar = mu.locked ? (mu.beat_in_bar == 0 ? 1 : 0) : 0;
+        m.live = 1;
+    }
     const float v = kBasePace * s.pace;
+    // shared gait: advances one half cycle per beat and is pulled onto the grid (no phase jumps)
+    if (mu.locked) {
+        s.gait += dt * kPi * mu.bpm / 60.0f;
+        s.gait += wrap_pi(kPi * mu.beat_phase - s.gait) * (1.0f - std::exp(-dt / 0.12f));
+        if (s.gait > 1000.0f) s.gait -= 318.0f * kPi;
+    }
     for (Figure& f : s.fig) {
         if (!f.live) continue;
         f.x += v * dt;
-        f.phase += v * dt / (0.42f * f.h) * kPi;
-        if (f.phase > 1000.0f) f.phase -= 1000.0f;
+        if (mu.locked) f.phase += wrap_pi(s.gait - f.phase) * (1.0f - std::exp(-dt / 0.25f)) + dt * kPi * mu.bpm / 60.0f;
+        else f.phase += v * dt / (0.42f * f.h) * kPi;
+        if (f.phase > 1000.0f) f.phase -= 318.0f * kPi;
         if (f.x - 0.5f * f.h > body_w_u) f.live = 0;
+    }
+    for (Mark& m : s.mark) {
+        if (!m.live) continue;
+        m.x += v * dt;
+        if (m.x > body_w_u) m.live = 0;
     }
 }
 
@@ -331,12 +389,14 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     State& s = *static_cast<State*>(c.mem);
     static const Features kNone{};
     const Features& ft = fr.feat ? *fr.feat : kNone;
-    const forms::Look& k = c.look;
+    forms::Look k = c.look;
     const Rect B = c.body;
     const float u = c.u;
     if (!(B.w > 8.0f && B.h > 8.0f) || !k.a) return;
     const float body_w_u = B.w / u;
-    advance(s, fr, ft, c.dt, body_w_u);
+    const kit::Music mu = kit::read(fr, c.dt, &s.prev_beat);
+    advance(s, fr, ft, mu, body_w_u);
+    k.time = s.t;   // shared forms (rail sway) on the scene clock: frozen on pause
 
     const float enter = smooth01(c.cut_t);
     const float glow = 0.3f * k.r2 + 0.7f * k.surge;
@@ -390,11 +450,12 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     // ---- horizon: one line, a ruler beneath it (clinical), accent seeping in
     {
         const float half = 0.5f * B.w * smooth01(minf(1.0f, c.cut_t * 1.6f));
+        const float hw = kit::kick_width(mu.hit, hair, u);   // the horizon steps 1 -> 3 px on a low hit
         k.color(dl, kSlotInkDim, 0.85f);
-        dl.line(B.cx() - half, hz, B.cx() + half, hz, maxf(hair, 1.0f * u));
+        dl.rect(B.cx() - half, kit::snap(hz - 0.5f * hw, hair), 2.0f * half, hw);
         if (k.r1 > 0.01f) {
-            k.color(dl, k.acc(kAccent), 0.8f * k.r1);
-            dl.line(B.cx() - half, hz, B.cx() + half, hz, maxf(hair, 1.0f * u));
+            k.color(dl, k.acc(mu.hit > kit::kHitOn ? kAccentHot : kAccent), 0.8f * k.r1);
+            dl.rect(B.cx() - half, kit::snap(hz - 0.5f * hw, hair), 2.0f * half, hw);
         }
         const float pitch = 12.0f * u;
         const int n = static_cast<int>(2.0f * half / pitch);
@@ -404,8 +465,34 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         }
         // two flat ground layers
         k.color(dl, kSlotGrid, 0.9f);
-        dl.line(B.x, hz + 0.09f * B.h, B.right(), hz + 0.09f * B.h, hair);
+        const float g1 = hz + 0.09f * B.h;
+        dl.line(B.x, g1, B.right(), g1, hair);
         dl.line(B.x, hz + 0.17f * B.h, B.right(), hz + 0.17f * B.h, hair);
+        // the beat grid: one footfall mark per beat on the first layer, travelling with the parade;
+        // a downbeat mark stands taller (the bar)
+        float beat_xy[4 * kMarks], bar_xy[4 * kMarks];
+        int nb = 0, nbar = 0;
+        for (const Mark& m : s.mark) {
+            if (!m.live) continue;
+            const float x = kit::snap(B.x + m.x * u, hair);
+            if (x < B.x + 1.0f || x > B.right() - 1.0f) continue;
+            if (m.bar) {
+                bar_xy[2 * nbar] = x;
+                bar_xy[2 * nbar + 1] = g1 - 3.0f * u;
+                ++nbar;
+            } else {
+                beat_xy[2 * nb] = x;
+                beat_xy[2 * nb + 1] = g1 - 1.0f * u;
+                ++nb;
+            }
+        }
+        const int mslot = k.r1 > 0.01f ? k.acc(kAccent2) : kSlotInkDim;
+        k.color(dl, mslot, 0.7f);
+        for (int i = 0; i < nb; ++i)
+            dl.line(beat_xy[2 * i], beat_xy[2 * i + 1] - 2.0f * u, beat_xy[2 * i], g1, hair);
+        k.color(dl, k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk, 0.9f);
+        for (int i = 0; i < nbar; ++i)
+            dl.line(bar_xy[2 * i], bar_xy[2 * i + 1] - 4.0f * u, bar_xy[2 * i], g1 + 2.0f * u, maxf(hair, 1.0f * u));
     }
 
     // ---- figures
@@ -478,6 +565,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     k.color(dl, kSlotHud, 1.0f);
     pixel_font::draw(dl, B.x + 8.0f * u, ry, px, l.str(), kAlignLeft, 1.0f, fr.text_sink);
     Line r;
+    r.t.append(s.locked ? "STEP ON BEAT  " : "STEP FREE  ");
     r.t.append("LANTERN ");
     r.t.append_uint(static_cast<unsigned>(unit(ft.high) * 100.0f + 0.5f), 2);
     r.t.append("%");

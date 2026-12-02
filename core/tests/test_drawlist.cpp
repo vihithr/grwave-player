@@ -148,8 +148,8 @@ GW_TEST(telemetry_text_content) {
     GW_CHECK(has("[C-01] WITCHING HOUR // WESTERN OCCULT"));
     GW_CHECK(has("STATE {}}} DORMANT"));
     GW_CHECK(has("MANUAL"));
-    GW_CHECK(has("NOW SUMMONING"));
-    GW_CHECK(has("02:13 / 04:56"));
+    GW_CHECK(has("NOW PLAYING"));
+    GW_CHECK(has("/ 04:56"));
     GW_CHECK(has("SPECTRUM"));
     GW_CHECK(has("SCOPE CH1 L / CH2 R"));
     GW_CHECK(strings_contain(ctx, "Crypt Lullaby"));
@@ -159,7 +159,7 @@ GW_TEST(telemetry_text_content) {
     grwave_frame(ctx, 1.0f / 60.0f, 1);
     GW_CHECK(has("[C-01]"));
     GW_CHECK(has("DORMANT"));
-    GW_CHECK(has("02:13 / 04:56"));
+    GW_CHECK(has("/ 04:56"));
     ctx->text_sink = nullptr;
     grwave_destroy(ctx);
 }GW_TEST(drawlist_overflow_truncates_and_counts) {

@@ -36,15 +36,15 @@ void Activation::reset() {
 }
 
 void Activation::step(const float* bands, const float* levels, float dt, bool playing, bool reduced_motion,
-                      const ActivationParams& p) {
+                      const ActivationParams& p, float phrase_lift) {
     if (!(dt >= 0.0f)) dt = 0.0f;   // also catches NaN
     if (dt > kMaxDt) dt = kMaxDt;
-    update_signals(bands, levels, dt, playing, p);
+    update_signals(bands, levels, dt, playing, p, std::isfinite(phrase_lift) ? clampf(phrase_lift, 0.0f, 1.0f) : 0.5f);
     update_machine(dt, playing, reduced_motion, p);
 }
 
 void Activation::update_signals(const float* bands, const float* levels, float dt, bool playing,
-                                const ActivationParams& p) {
+                                const ActivationParams& p, float phrase_lift) {
     const float lv_l = levels ? sane(levels[0]) : 0.0f;
     const float lv_r = levels ? sane(levels[1]) : 0.0f;
     const float energy = 0.5f * (lv_l + lv_r);
@@ -88,6 +88,9 @@ void Activation::update_signals(const float* bands, const float* levels, float d
     const float hi_n = p.hi_abs_mix * h_abs + (1.0f - p.hi_abs_mix) * h_rel;
 
     float drive = p.w_energy * energy_n + p.w_hi * hi_n + p.w_onset * minf(onset / p.onset_norm, 1.0f) + p.w_width * width;
+    // Phase 2c: a building phrase (loudness over the last 2 s above the last 6 s) reveals the costume,
+    // a fading one lets it go. 0 at a flat phrase (phrase_lift 0.5), so steady material is unchanged.
+    drive += p.w_lift * maxf(0.0f, (phrase_lift - 0.5f) * 2.0f);
     drive = playing ? unit(drive) : 0.0f;
     a_ += (drive - a_) * follow_alpha(dt, drive > a_ ? p.rise_s : p.fall_s);
 

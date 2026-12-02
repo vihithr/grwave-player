@@ -59,13 +59,19 @@ const uint32_t kEmblemMatrix[kGlyphMatrixRows] = {
     0b000000011000000110000000,  // r23 swallowtail
 };
 
-// Cap: peak glyph (strokes only, not mirrored). A seal stamp carrying the emblem's own marks: the
-// diamond core of the round seal set on its point inside the square, with a core dot. Closed shapes
+// Cap: peak glyph (strokes only, not mirrored). A seal stamp carrying the emblem's own marks, no letter or
+// character of any script: the diamond core of the round seal set on its point with a core dot, flanked by
+// the emblem's two tick ladders (offset half a step, as on the strip). Closed shapes and straight ticks
 // only, no open hooks or spirals, so it cannot be read as a letter at 12-32 px.
 const int8_t kCapStrokes[] = {
     9, 7,3, 25,3, 29,7, 29,25, 25,29, 7,29, 3,25, 3,7, 7,3,  // seal stamp, chamfered square
     5, 16,9, 23,16, 16,23, 9,16, 16,9,  // diamond on its point
     5, 15,15, 17,15, 17,17, 15,17, 15,15,  // core dot
+    2, 6,11, 8,11,  // left tick ladder
+    2, 6,16, 8,16,
+    2, 6,21, 8,21,
+    2, 24,13, 26,13,  // right tick ladder, offset half a step
+    2, 24,18, 26,18,
     0};
 
 // Corner: top-left bracket; the renderer rotates it for the other corners. A chamfered bracket with

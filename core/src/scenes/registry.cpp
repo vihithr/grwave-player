@@ -38,13 +38,16 @@ GRWAVE_PENDING_SCENE(kSceneProcession, "S-03", "PROCESSION", "SPIRIT")
 GRWAVE_PENDING_SCENE(kScenePolygraph, "S-04", "POLYGRAPH", "PEN")
 GRWAVE_PENDING_SCENE(kSceneEmfSweep, "S-05", "EMF SWEEP", "CONTACT")
 GRWAVE_PENDING_SCENE(kSceneGate, "S-06", "GATE", "GATE")
+GRWAVE_PENDING_SCENE(kSceneEvpRecorder, "S-07", "EVP RECORDER", "TAPE")
+GRWAVE_PENDING_SCENE(kSceneSpectralRecord, "S-08", "SPECTRAL RECORD", "HISTORY")
 
 #undef GRWAVE_PENDING_SCENE
 
 namespace {
 // Addresses resolve at link time, so a strong definition elsewhere wins over the placeholder.
-const Scene* const kScenes[] = {&kSceneTelemetry, &kSceneCandleCircle, &kSceneProcession,
-                                &kScenePolygraph, &kSceneEmfSweep,     &kSceneGate};
+const Scene* const kScenes[] = {&kSceneTelemetry,  &kSceneCandleCircle, &kSceneProcession,
+                                &kScenePolygraph,  &kSceneEmfSweep,     &kSceneGate,
+                                &kSceneEvpRecorder, &kSceneSpectralRecord};
 constexpr int kSceneCount = static_cast<int>(sizeof(kScenes) / sizeof(kScenes[0]));
 }  // namespace
 

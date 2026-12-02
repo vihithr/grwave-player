@@ -31,5 +31,11 @@ void bracket(DrawList& dl, Rect r, int corner, float arm, float lw);
 // Interior hairlines dividing r into cols x rows cells.
 void hairline_grid(DrawList& dl, Rect r, int cols, int rows, float lw);
 
+// 7-segment digit in the box (x, y, w, h), segment thickness t. lit = true draws the lit segments of
+// digit (0..9; anything else draws a dash), false the unlit (ghost) ones, so the caller sets one colour
+// per pass and a row of digits batches into two colour runs.
+void seven_seg(DrawList& dl, float x, float y, float w, float h, float t, int digit, bool lit);
+unsigned seven_seg_mask(int digit);   // bits a..g = 0..6
+
 }  // namespace shapes
 }  // namespace grwave
