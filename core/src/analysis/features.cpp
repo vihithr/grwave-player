@@ -49,6 +49,9 @@ constexpr float kMeterHiDb = -6.0f;      // ... -6 dB -> 1 (ordinary music rides
 constexpr float kHitRef = 0.15f;         // smallest reference a hit is scaled against
 constexpr float kRefReleaseS = 10.0f;
 constexpr float kTailS = 1.5f;
+constexpr int kBlocks = 30;              // 30 x 0.1 s = the 3 s short-term window
+constexpr float kBlockS = 0.1f;
+constexpr float kSettleS = 0.15f;
 constexpr float kLiftFastS = 2.0f;
 constexpr float kLiftSlowS = 6.0f;
 constexpr float kLiftSpanDb = 3.0f;      // +-3 dB between the 2 s and 6 s loudness = full lift / drop
@@ -131,6 +134,9 @@ void FeatureExtractor::reset(Features& out) {
     since_hit_ = 99.0f;
     ms_fast_ = ms_slow_ = ms_short_ = 0.0f;
     ms_init_ = false;
+    settle_ = kSettleS;
+    blk_n_ = blk_head_ = 0;
+    open_e_ = open_t_ = 0.0f;
     pos_seen_ = false;
     last_pos_ = 0.0f;
     tempo_.reset();
@@ -383,17 +389,31 @@ void FeatureExtractor::step(const float* bands, const float* levels, const float
         ease2(o.xy_gain, target, dt, 0.12f, 1.6f);
     }
 
-    // ---- short-term loudness (K-weighted, ~3 s) and phrase lift (2 s against 6 s)
-    if (playing && l && r && n > 0) {
+    // ---- short-term loudness (K-weighted, a true 3 s sliding window of 0.1 s blocks) and phrase lift (2 s against 6 s).
+    // The first 0.15 s after a reset / seek is not measured: the host's analyser window can still hold the
+    // previous track's audio, and linear power would carry it for seconds.
+    if (playing && settle_ > 0.0f) settle_ -= dt;
+    else if (playing && l && r && n > 0) {
         const float ms = static_cast<float>(k_weighted_ms(l, n) + k_weighted_ms(r, n));
         if (!ms_init_) {
-            ms_fast_ = ms_slow_ = ms_short_ = ms;
+            ms_fast_ = ms_slow_ = ms;
             ms_init_ = ms > 1e-9f;
         } else {
-            ease(ms_short_, ms, dt, 1.5f);
             ease(ms_fast_, ms, dt, kLiftFastS);
             ease(ms_slow_, ms, dt, kLiftSlowS);
         }
+        open_e_ += ms * dt;
+        open_t_ += dt;
+        if (open_t_ >= kBlockS) {
+            blk_e_[blk_head_] = open_e_;
+            blk_t_[blk_head_] = open_t_;
+            blk_head_ = (blk_head_ + 1) % kBlocks;
+            if (blk_n_ < kBlocks) ++blk_n_;
+            open_e_ = open_t_ = 0.0f;
+        }
+        float e = open_e_, t = open_t_;
+        for (int i = 0; i < blk_n_; ++i) { e += blk_e_[i]; t += blk_t_[i]; }
+        ms_short_ = t > 0.0f ? e / t : 0.0f;
     }
     if (playing) {
         o.lu_short = ms_short_ > 1e-7f ? clamp_(-0.691f + 10.0f * std::log10(ms_short_), -70.0f, 6.0f) : -70.0f;

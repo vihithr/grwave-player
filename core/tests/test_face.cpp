@@ -1,4 +1,4 @@
-// Phase 2c P-A: the player face — ABI v4 (overview, playlist, page, hit test), reset rules, wings
+// Phase 2c P-A: the player face 鈥?ABI v4 (overview, playlist, page, hit test), reset rules, wings
 // left/right independence, draw-list budget.
 #include <cmath>
 #include <cstdio>
@@ -66,12 +66,12 @@ GW_TEST(face_playlist_overview_page_and_hit_test) {
     write_playlist(ctx, list, 17);
     GW_CHECK(ctx->pl_page == 2);
     grwave_playlist_page(ctx, 1);
-    GW_CHECK(ctx->pl_page == 2);
+    GW_CHECK(ctx->pl_page == 3);
     grwave_playlist_page(ctx, -1);
-    GW_CHECK(ctx->pl_page == 1);
+    GW_CHECK(ctx->pl_page == 2);
     // reset clears audio state, not the overview or the playlist
     grwave_reset(ctx);
-    GW_CHECK(ctx->pl_count == 19 && ctx->overview_points == 512 && ctx->pl_page == 1);
+    GW_CHECK(ctx->pl_count == 19 && ctx->overview_points == 512 && ctx->pl_page == 2);
     // hit test: overview -> seek fraction, cells -> track index, pager -> delta
     float x, y;
     to_css(ctx, face::kOverview.x + 0.25f * face::kOverview.w, face::kOverview.y + 0.5f * face::kOverview.h, &x, &y);
@@ -79,10 +79,10 @@ GW_TEST(face_playlist_overview_page_and_hit_test) {
     GW_CHECK(h[0] == 2.0f && std::fabs(h[2] - 0.25f) < 0.01f);
     to_css(ctx, face::kList.x + 5.0f, face::kList.y + 5.0f, &x, &y);
     h = grwave_hit_test(ctx, x, y);
-    GW_CHECK_MSG(h[0] == 1.0f && h[1] == 8.0f, "cell hit %f %f", h[0], h[1]);   // page 1, first cell
+    GW_CHECK_MSG(h[0] == 1.0f && h[1] == 12.0f, "cell hit %f %f", h[0], h[1]);   // page 2 (6 per page), first cell
     to_css(ctx, face::kList.x + 5.0f, face::kList.bottom() - 4.0f, &x, &y);
     h = grwave_hit_test(ctx, x, y);
-    GW_CHECK_MSG(h[0] == 1.0f && h[1] == 12.0f, "second row %f %f", h[0], h[1]);
+    GW_CHECK_MSG(h[0] == 1.0f && h[1] == 15.0f, "second row %f %f", h[0], h[1]);
     to_css(ctx, face::kList.right() - 6.0f, face::kList.y + 5.0f, &x, &y);   // next page button
     h = grwave_hit_test(ctx, x, y);
     GW_CHECK_MSG(h[0] == 3.0f && h[1] == 1.0f, "next %f %f", h[0], h[1]);
@@ -100,6 +100,16 @@ GW_TEST(face_playlist_overview_page_and_hit_test) {
     GW_CHECK(ctx->overview[0] == 0.0f && ctx->overview[1] == 1.0f);
     grwave_set_overview(ctx, 0);
     GW_CHECK(ctx->overview_points == 0);
+    // display range: a compressed master (peaks 0.8 .. 1.0) still gets >= 4 dB of shape; silence is ignored
+    {
+        float pairs[2 * 200];
+        for (int i = 0; i < 200; ++i) pairs[2 * i] = pairs[2 * i + 1] = i < 10 ? 0.0f : 0.8f + 0.2f * static_cast<float>(i % 7) / 6.0f;
+        float lo = 0.0f, hi = 0.0f;
+        face::overview_range(pairs, 200, &lo, &hi);
+        GW_CHECK_MSG(std::fabs(hi) < 0.1f && hi - lo >= 4.0f - 1e-3f && lo > -6.0f, "range %f .. %f", lo, hi);
+        face::overview_range(pairs, 0, &lo, &hi);
+        GW_CHECK(lo == -36.0f && hi == 0.0f);
+    }
     grwave_set_overview(ctx, 99999);
     GW_CHECK(ctx->overview_points == face::kOverviewMaxPoints);
     // an over-long count is clamped and never splits a UTF-8 sequence

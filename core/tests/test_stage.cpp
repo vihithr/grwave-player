@@ -331,11 +331,13 @@ GW_TEST(every_scene_fits_capacity_in_possessed_wipe_at_2560x1440_and_390x844) {
                 float* l = grwave_input_buffer(ctx, 0);
                 float* r = grwave_input_buffer(ctx, 1);
                 const bool kick = std::fmod(static_cast<float>(i) / 60.0f, 0.5f) < 0.12f;
+                // quiet lead-in, then the full signal: POSSESSED waits for the activation warm-up (10 s of signal)
+                const float amp = i < 60 * 11 ? 0.25f : 1.0f;
                 unsigned s = 1234u + static_cast<unsigned>(i);
                 for (int n = 0; n < kN; ++n) {
                     s = s * 1664525u + 1013904223u;
-                    const float noise = (static_cast<float>(s >> 8) / 16777216.0f - 0.5f) * (kick ? 0.5f : 0.9f);
-                    const float low = kick ? 0.9f * std::sin(2.0f * 3.14159265f * 55.0f * static_cast<float>(n) / 44100.0f) : 0.0f;
+                    const float noise = (static_cast<float>(s >> 8) / 16777216.0f - 0.5f) * (kick ? 0.5f : 0.9f) * amp;
+                    const float low = kick ? 0.9f * amp * std::sin(2.0f * 3.14159265f * 55.0f * static_cast<float>(n) / 44100.0f) : 0.0f;
                     l[n] = noise + low;
                     r[n] = 0.8f * noise + low;
                 }

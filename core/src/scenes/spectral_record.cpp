@@ -60,8 +60,16 @@ int step_of(uint8_t v) { return v < 20 ? 0 : (v <= 70 ? 1 : (v <= 135 ? 2 : (v <
 
 int step_slot(const forms::Look& k, int s) {
     static const int kBase[5] = {kSlotScreen, kSlotGrid, kSlotSecondary, kSlotPrimary, kSlotInk};
-    static const int kAcc[5] = {0, kAccentField, kAccent2, kAccent, kAccentHot};
+    // One hue ramp in the archetype (field -> half accent -> accent -> hot): the record reads as heat,
+    // not as a patchwork of the archetype's second colour.
+    static const int kAcc[5] = {0, kAccentField, kAccent, kAccent, kAccentHot};
     return k.r1 > 0.5f && s > 0 ? k.acc(kAcc[s]) : kBase[s];
+}
+
+float step_alpha(const forms::Look& k, int s) {
+    // dense masters sit mostly in steps 1-2: keep those dark so the loud steps stand out as shapes
+    if (k.r1 > 0.5f) return s == 1 ? 0.35f : (s == 2 ? 0.26f : (s == 3 ? 0.8f : 1.0f));
+    return s == 1 ? 0.9f : 1.0f;
 }
 
 void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
@@ -158,7 +166,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         // one colour pass per step, adjacent cells of the same step merged into one rect
         for (int st = 1; st <= 4; ++st) {
             if (st == 4 && k.surge > 0.02f) dl.set_glow(0.6f * k.surge);
-            k.color(dl, step_slot(k, st), st == 1 ? 0.9f : 1.0f);
+            k.color(dl, step_slot(k, st), step_alpha(k, st));
             for (int r = 0; r < n; ++r) {
                 const uint8_t* row = m.ring.row(r);
                 const float y = wf.y + static_cast<float>(r) * row_h + frac;
@@ -207,8 +215,9 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         const float y = kit::snap(wf.y + row_h * kRate * 2.0f * static_cast<float>(i), hair);
         k.color(dl, kSlotInkDim, 0.6f);
         dl.line(wf.right(), y, wf.right() + 4.0f * u, y, hair);
-        k.color(dl, kSlotGrid, 1.0f);
-        dl.line(wf.x, y, wf.right(), y, hair);
+        // the time line is ruled over the record (dashed) so it stays readable on a dense print
+        k.color(dl, kSlotInk, 0.45f);
+        for (float x = wf.x; x < wf.right(); x += 8.0f * u) dl.line(x, y, minf(wf.right(), x + 4.0f * u), y, hair);
         static const char* const kMark[3] = {"-2S", "-4S", "-6S"};
         k.color(dl, kSlotHudDim, 1.0f);
         pixel_font::draw(dl, wf.right() + 6.0f * u, minf(y - 3.5f * px, rec.bottom() - 7.0f * px), px, kMark[i - 1],
@@ -281,7 +290,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         const float ly = my1 + lab + 4.0f * u;
         const float sw = (col_w - 12.0f * u) / 5.0f;
         for (int s = 0; s < 5; ++s) {
-            k.color(dl, s == 0 ? kSlotScreen : step_slot(k, s), 1.0f);
+            k.color(dl, s == 0 ? kSlotScreen : step_slot(k, s), s == 0 ? 1.0f : step_alpha(k, s));
             dl.rect(x0 + 6.0f * u + sw * static_cast<float>(s), ly, sw * 0.8f, 5.0f * u);
         }
         k.color(dl, kSlotInkDim, 0.7f);

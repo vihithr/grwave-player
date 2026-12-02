@@ -91,6 +91,7 @@ struct grwave_ctx {
     grwave::face::State face;
     float overview[2 * grwave::face::kOverviewMaxPoints] = {};
     int overview_points = 0;
+    float ov_lo_db = -36.0f, ov_hi_db = 0.0f;
     char playlist[grwave::face::kPlaylistBytes + 1] = {};
     grwave::face::Item pl_items[grwave::face::kPlaylistMaxItems] = {};
     int pl_count = 0;
@@ -108,6 +109,8 @@ struct grwave_ctx {
         d.count = pl_count;
         d.current = show.out().phase == grwave::kPhaseLost ? lost_current : pl_current;
         d.page = pl_page;
+        d.ov_lo_db = ov_lo_db;
+        d.ov_hi_db = ov_hi_db;
         return d;
     }
 };

@@ -409,7 +409,7 @@ assert.ok(core.drawLength > 2, 'frame works after sample rate change');
   assert.equal(h.kind, 'seek');
   assert.ok(Math.abs(h.t - 0.5) < 0.01);
   h = core.hitTest((12 + 5) * u, (497 + 5) * u);
-  assert.deepEqual([h.kind, h.index], ['track', 8], 'page 2 follows the current track');
+  assert.deepEqual([h.kind, h.index], ['track', 6], 'page 2 (6 cells per page) follows the current track');
   h = core.hitTest((12 + 688 - 30) * u, (497 + 5) * u);
   assert.deepEqual([h.kind, h.index], ['page', -1]);
   core.pageBy(-1);

@@ -293,3 +293,56 @@ GW_TEST(stable_lock_dwells_switches_on_margin_and_smooths) {
     for (int i = 0; i < 240; ++i) b.smooth(1.0f, 0.0f, 1.0f / 240.0f);
     GW_CHECK(std::fabs(a.sx - b.sx) < 0.001f && a.sx > 0.99f);
 }
+
+GW_TEST(features2c_lu_short_is_cleared_on_reset_and_ignores_a_stale_window) {
+    Rig rig;
+    auto loud = [](long i) { return sine(i, 997.0, 0.5); };
+    rig.run(5.0, loud, loud);
+    GW_CHECK_MSG(rig.f().lu_short > -8.0f, "setup lu %f", rig.f().lu_short);
+    grwave_reset(rig.ctx);
+    GW_CHECK_MSG(rig.f().lu_short == -70.0f, "lu_short %f right after reset", rig.f().lu_short);
+    // the new track is very quiet (-57 dBFS), but the host's first windows still hold the old loud audio
+    const long sw = static_cast<long>((rig.t + 0.05) * kSr);
+    auto mix = [&](long i) { return i < sw ? sine(i, 997.0, 0.5) : sine(i, 997.0, 0.0014); };
+    rig.run(3.5, mix, mix);
+    GW_CHECK_MSG(rig.f().lu_short < -54.0f && rig.f().lu_short > -61.0f, "lu_short %f for a -57 dBFS signal after a reset", rig.f().lu_short);
+    // same after a seek
+    rig.run(1.0, loud, loud);
+    rig.frame(loud, loud, 1, 100.0);
+    GW_CHECK(rig.f().jumped && rig.f().lu_short == -70.0f);
+}
+
+GW_TEST(activation_warm_up_blocks_possessed_and_caps_the_drive) {
+    using namespace grwave;
+    ActivationParams p;
+    p.energy_abs_mix = 1.0f;
+    p.hi_abs_mix = 1.0f;
+    Activation act;
+    act.reset();
+    float bands[kBandCount];
+    float levels[4] = {0.9f, 0.9f, 0.95f, 0.95f};
+    const float dt = 1.0f / 60.0f;
+    float t = 0.0f, first_p = -1.0f;
+    for (int i = 0; i < 60 * 60; ++i, t += dt) {
+        const bool hit = std::fmod(t, 0.5f) < 0.12f;
+        for (int b = 0; b < kBandCount; ++b) bands[b] = b < 8 ? (hit ? 0.9f : 0.05f) : (b >= 30 ? 0.5f : 0.45f);
+        act.step(bands, levels, dt, true, false, p);
+        if (act.out().state == kPossessed && first_p < 0.0f) first_p = t;
+    }
+    GW_CHECK_MSG(first_p >= 9.9f, "POSSESSED at %f s, inside the warm-up", first_p);
+    GW_CHECK_MSG(first_p > 0.0f && first_p < 30.0f, "POSSESSED never came after the warm-up (%f)", first_p);
+    // silence does not count as signal: the gate waits for audible material
+    Activation quiet;
+    quiet.reset();
+    float lv0[4] = {0, 0, 0, 0};
+    for (int i = 0; i < 60 * 20; ++i) quiet.step(bands, lv0, dt, true, false, p);
+    float tt = 0.0f;
+    int early_p = 0;
+    for (int i = 0; i < 60 * 9; ++i, tt += dt) {
+        const bool hit = std::fmod(tt, 0.5f) < 0.12f;
+        for (int b = 0; b < kBandCount; ++b) bands[b] = b < 8 ? (hit ? 0.9f : 0.05f) : (b >= 30 ? 0.5f : 0.45f);
+        quiet.step(bands, levels, dt, true, false, p);
+        if (quiet.out().state == kPossessed) ++early_p;
+    }
+    GW_CHECK_MSG(early_p == 0, "POSSESSED inside 9 s of signal after a silent lead-in");
+}

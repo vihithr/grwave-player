@@ -348,3 +348,35 @@ GW_TEST(scenes_2c_answer_the_locked_beat_grid) {
         if (sc[k] == &kScenePolygraph) GW_CHECK_MSG(std::strstr(rig.text, "004") != nullptr, "no bar number: %s", rig.text);
     }
 }
+
+// EVP RECORDER: each low hit prints a take mark that rides the tape (DORMANT: kSlotWarn lines are only the
+// marks); a seek erases them. The counter is reel turns, never the play time the face already shows.
+GW_TEST(evp_take_marks_ride_the_tape_and_a_seek_erases_them) {
+    DrawList dl(kDrawListCapacity, kStringCapacity);
+    Rig rig(1280.0f, 720.0f, 1.0f);
+    std::memset(g_mem, 0, sizeof(g_mem));
+    kSceneEvpRecorder.reset(g_mem);
+    rig.set_state(0, 0);
+    auto marks = [&]() {
+        int n = 0;
+        walk(dl, [&](int op, int slot, const float*, int) {
+            if (op == kOpLine && slot == kSlotWarn) ++n;
+        });
+        return n;
+    };
+    for (int i = 0; i < 60 * 3; ++i) {
+        rig.music(static_cast<float>(i) / 60.0f, true);
+        rig.sink.len = 0;
+        rig.f.text_sink = &rig.sink;
+        rig.frame(dl, kSceneEvpRecorder);
+    }
+    rig.text[rig.sink.len] = '\0';
+    GW_CHECK_MSG(std::strstr(rig.text, "EVP // COUNTER") != nullptr, "%s", rig.text);
+    GW_CHECK_MSG(std::strstr(rig.text, "TAPE TIME") == nullptr, "%s", rig.text);
+    const int before = marks();
+    GW_CHECK_MSG(before >= 2, "only %d take marks after 6 kicks", before);
+    rig.ft.jumped = true;
+    rig.c.dt = 0.0f;
+    rig.frame(dl, kSceneEvpRecorder);
+    GW_CHECK_MSG(marks() == 0, "%d take marks survived the seek", marks());
+}

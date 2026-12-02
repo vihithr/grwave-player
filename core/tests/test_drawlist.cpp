@@ -150,8 +150,11 @@ GW_TEST(telemetry_text_content) {
     GW_CHECK(has("MANUAL"));
     GW_CHECK(has("NOW PLAYING"));
     GW_CHECK(has("/ 04:56"));
-    GW_CHECK(has("SPECTRUM"));
+    // The face owns the spectrum strip; TELEMETRY draws the scope, XY, correlation and level dials.
     GW_CHECK(has("SCOPE CH1 L / CH2 R"));
+    GW_CHECK(has("X/Y  GAIN X"));
+    GW_CHECK(has("CORR "));
+    GW_CHECK(has("LEVEL"));
     GW_CHECK(strings_contain(ctx, "Crypt Lullaby"));
     // A phone in portrait is letterboxed: the header and footer grammar still carries the essentials.
     grwave_set_viewport(ctx, 390.0f, 844.0f, 3.0f);

@@ -100,6 +100,11 @@ private:
     float since_hit_ = 99.0f;
     float ms_fast_ = 0.0f, ms_slow_ = 0.0f, ms_short_ = 0.0f;
     bool ms_init_ = false;
+    static constexpr int kLoudBlocks = 30;
+    float blk_e_[kLoudBlocks] = {}, blk_t_[kLoudBlocks] = {};   // 3 s sliding window of 0.1 s blocks
+    int blk_n_ = 0, blk_head_ = 0;
+    float open_e_ = 0.0f, open_t_ = 0.0f;
+    float settle_ = 0.15f;          // seconds after a reset / seek before loudness is measured
     int sample_rate_ = 0;
     Biquad shelf_, hpf_;
     float last_pos_ = 0.0f;

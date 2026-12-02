@@ -351,13 +351,14 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
 
     // ---- contact table (right of the disc): the four strongest returns
     {
-        const float tx = minf(B.right() - 8.0f * u, cx + R + 150.0f * u);
+        // HUD-size font (readable at 1280 x 720); left-aligned past the bearing labels
+        const float tx = minf(B.right() - 8.0f * u - pixel_font::width("TRACK  BRG  RNG", px), cx + R + 30.0f * u);
         float ty = cy - R * 0.6f;
         k.color(dl, kSlotHudDim, 1.0f);
-        pixel_font::draw(dl, tx, ty, lp, "TRACK  BRG  RNG", kAlignRight, 1.0f, fr.text_sink);
-        ty += 7.0f * lp + 5.0f * u;
+        pixel_font::draw(dl, tx, ty, px, "TRACK  BRG  RNG", kAlignLeft, 1.0f, fr.text_sink);
+        ty += 7.0f * px + 5.0f * u;
         k.color(dl, kSlotInkDim, 0.5f);
-        dl.line(tx - pixel_font::width("TRACK  BRG  RNG", lp), ty - 3.0f * u, tx, ty - 3.0f * u, hair);
+        dl.line(tx, ty - 3.0f * u, tx + pixel_font::width("TRACK  BRG  RNG", px), ty - 3.0f * u, hair);
         for (int j = 0; j < 4; ++j) {
             Line l;
             if (top[j] >= 0) {
@@ -372,8 +373,8 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
                 l.t.append("--     ---  ----");
                 k.color(dl, kSlotHudDim, 0.7f);
             }
-            pixel_font::draw(dl, tx, ty, lp, l.str(), kAlignRight, 1.0f, fr.text_sink);
-            ty += 7.0f * lp + 4.0f * u;
+            pixel_font::draw(dl, tx, ty, px, l.str(), kAlignLeft, 1.0f, fr.text_sink);
+            ty += 7.0f * px + 4.0f * u;
         }
     }
 

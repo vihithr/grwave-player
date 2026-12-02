@@ -54,6 +54,9 @@ float peak_of(const Features& fe, const Frame& f, int side) {
     return f.levels ? unit(f.levels[2 + side]) : env_of(fe, side);
 }
 float low_hit_of(const Features& fe) { return unit(fe.low_hit > 0.0f ? fe.low_hit : fe.onset); }
+// Wing width (display only): the channel meter is already dB-linear (-54 .. -6 dB -> 0 .. 1); gamma 2
+// spreads the loud end a little and keeps quiet passages visible as narrow, calm rows.
+float wing_level(float v) { const float x = unit(v); return x * x; }
 // Wing kick: the channel's own onset, or the low hit shared out by the channel's envelope (a brickwalled
 // master barely moves hit_l / hit_r while its kick drum still reads in low_hit). A silent channel gets none.
 float hit_of(const Features& fe, int side) {
@@ -73,7 +76,8 @@ bool loading(const Frame& f) { return f.state == 0 && f.title_len > 0 && !(f.dur
 
 // ---- header ------------------------------------------------------------------------------------------
 
-void header(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look& k, const Features& fe) {
+void header(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look& k, const Features& fe,
+            const State& st) {
     static const ActivationOut kIdle{};
     const ActivationOut& act = f.act ? *f.act : kIdle;
     const Archetype& arch = *k.a;
@@ -101,6 +105,8 @@ void header(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look
 
     const char* tw = f.state == 1 ? "PLAY" : (f.state == 2 ? "PAUSE" : (loading(f) ? "LOAD" : "STOP"));
     const bool locked = fe.bpm_conf >= 0.5f && fe.bpm > 1.0f;
+    // paused, or a lock lost less than 8 s ago: the last tempo, dimmed and without a bar count
+    const bool held = !locked && st.bpm_held > 1.0f && (f.state == 2 || (f.state == 1 && st.bpm_age < 8.0f));
     Line bpm, bar;
     if (locked) {
         bpm.t.append_uint(static_cast<unsigned>(fe.bpm + 0.5f), 1);
@@ -109,6 +115,9 @@ void header(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look
         bar.t.append_uint(static_cast<unsigned>(fe.bar < 0 ? 0 : fe.bar) % 1000u, 3);
         bar.t.append(".");
         bar.t.append_uint(static_cast<unsigned>((fe.beat_in_bar < 0 ? 0 : fe.beat_in_bar) % 4 + 1), 1);
+    } else if (held) {
+        bpm.t.append_uint(static_cast<unsigned>(st.bpm_held + 0.5f), 1);
+        bpm.t.append(" BPM");
     } else {
         bpm.t.append("BPM --");
     }
@@ -283,10 +292,10 @@ void wings(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look&
         for (int i = 0; i < kWingRows; ++i) {
             const int d = i < c ? c - i : i - c;
             if (d == 0 || k.reduced) {   // reduced motion: no travelling history, every row reads live
-                width[i] = display_level(env_of(fe, side));
+                width[i] = wing_level(env_of(fe, side));
                 heat[i] = hit_of(fe, side);
             } else if (d - 1 < ring.count) {
-                width[i] = display_level(ring.row(d - 1)[0]);
+                width[i] = wing_level(ring.row(d - 1)[0]);
                 heat[i] = ring.row(d - 1)[1];
             } else {
                 width[i] = 0.0f;
@@ -323,11 +332,20 @@ void wings(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look&
             for (int j = 0; j < n; ++j) xy[2 * j] = g.snap(rows.cx() + 0.5f * reach);
             dl.dots(hair * 1.5f, n, xy);
         }
+        // ghost row slots across the full reach: the wing reads as a meter even in silence
+        {
+            const float t = maxf(2.0f * hair, g.snap(0.3f * pitch));
+            dl.set_color(kSlotGrid, 0.9f);
+            for (int i = 0; i < kWingRows; ++i) {
+                const float y = g.snap(rows.y + (static_cast<float>(i) + 0.5f) * pitch - 0.5f * t);
+                dl.rect(ex0, y, ex1 - ex0, t);
+            }
+        }
         forms::wing(dl, k, rows, width, heat, kWingRows, side);
         // peak tick: a hairline pair at the held peak width over the head rows
         const float pk = peak_of(fe, f, side);
         if (pk > 0.02f) {
-            const float pw = display_level(pk) * reach;
+            const float pw = wing_level(pk) * reach;
             const float y0 = rows.y + (static_cast<float>(c) - 3.0f) * pitch, y1 = rows.y + (static_cast<float>(c) + 4.0f) * pitch;
             dl.set_color(k.r1 > 0.35f ? k.acc(kAccentHot) : kSlotInk, 0.9f);
             const float lw = maxf(hair, g.snap(1.0f * u));
@@ -475,10 +493,14 @@ void now_line(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowOut& 
     (void)u;
 }
 
-float overview_level(float p) {
-    // display only: -36 dB .. 0 dB of the track's sample peaks
+float peak_db(float p) { return p > 1e-5f ? 20.0f * std::log10(p) : -100.0f; }
+
+// Shape remap (display only): the track's own peak range -> 0..1, gamma 1.4, with a 12 % floor so a
+// bar never vanishes inside the range. Heights compare points of THIS track; they are not a dB scale.
+float overview_level(float p, const Data& d) {
     if (!(p > 1e-5f)) return 0.0f;
-    return clamp01(1.0f + 20.0f * std::log10(p) / 36.0f);
+    const float t = clamp01((peak_db(p) - d.ov_lo_db) / maxf(d.ov_hi_db - d.ov_lo_db, 1.0f));
+    return 0.12f + 0.88f * std::pow(t, 1.4f);
 }
 
 void overview(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look& k, const Data& d) {
@@ -509,8 +531,8 @@ void overview(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Lo
                     pl = maxf(pl, d.overview[2 * i]);
                     prr = maxf(prr, d.overview[2 * i + 1]);
                 }
-                const float hl = g.snap(maxf(hair, overview_level(pl) * half));
-                const float hr = g.snap(maxf(hair, overview_level(prr) * half));
+                const float hl = g.snap(maxf(hair, overview_level(pl, d) * half));
+                const float hr = g.snap(maxf(hair, overview_level(prr, d) * half));
                 if (pass != 1) dl.rect(x, cy - hl, bw, hl);
                 if (pass != 0) dl.rect(x, cy, bw, hr);
             }
@@ -546,7 +568,7 @@ void track_list(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::
     const float u = g.u, px = g.px, hair = g.hair;
     const ListGeo lg = list_geo(g, d);
     const float th = 7.0f * px;
-    const float size = maxf(5.0f * hair, g.snap(7.0f * px * 1.1f));
+    const float size = maxf(5.0f * hair, g.snap(7.0f * px));
     for (int j = 0; j < lg.cells; ++j) {
         const int idx = lg.first + j;
         const Rect C = lg.cell[j];
@@ -598,13 +620,27 @@ void track_list(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::
             dur.t.append_mmss(it.dur);
             xr -= txt(dl, f, xr, ty, px, kSlotHudDim, 1.0f, dur.str(), kAlignRight) + 4.0f * u;
         }
-        const int max_cp = static_cast<int>((xr - x) / (0.66f * size));
-        if (max_cp > 2 && it.len > 0) {
+        const float cw_char = 0.66f * size;   // monospace advance (measured ~0.65 em in Chrome)
+        const int max_cp = static_cast<int>((xr - x) / cw_char);
+        const int cps = it.len > 0 ? utf8_codepoints(d.text + it.off, it.len) : 0;
+        const float base_y = g.snap(ty + 3.5f * px + size * 0.36f);
+        dl.set_color(cur ? kSlotPrimary : kSlotHudDim, cur ? 0.97f : 0.9f);
+        if (cur && cps > max_cp && max_cp > 4 && !k.reduced) {
+            // current cell only: a marquee (hold 1.5 s, then scroll at 20 units/s; frozen while paused)
+            const float tw = static_cast<float>(cps) * cw_char, gap = 6.0f * cw_char;
+            const float speed = 20.0f * u, hold = 1.5f;
+            const float cycle = hold + (tw + gap) / speed;
+            const float ph = std::fmod(k.time, cycle);
+            const float off = ph < hold ? 0.0f : (ph - hold) * speed;
+            dl.clip_rect(x, C.y, xr - x - 3.0f * u, C.h);
+            dl.text(g.snap(x - off), base_y, size, kAlignLeft, kFontMono, d.text + it.off, it.len);
+            dl.text(g.snap(x - off + tw + gap), base_y, size, kAlignLeft, kFontMono, d.text + it.off, it.len);
+            dl.clip_reset();
+        } else if (max_cp > 2 && it.len > 0) {
             char buf[kTitleCapacity + 8];
             TextBuf tb{buf, static_cast<int>(sizeof(buf)), 0};
             tb.append_utf8_clipped(d.text + it.off, it.len, max_cp);
-            dl.set_color(cur ? kSlotPrimary : kSlotHudDim, cur ? 0.97f : 0.9f);
-            dl.text(x, g.snap(ty + 3.5f * px + size * 0.36f), size, kAlignLeft, kFontMono, buf, tb.len);
+            dl.text(x, base_y, size, kAlignLeft, kFontMono, buf, tb.len);
         }
     }
     if (lg.pager) {
@@ -635,6 +671,8 @@ void State::reset() {
     wing[0].clear();
     wing[1].clear();
     pulse = 0.0f;
+    bpm_held = 0.0f;
+    bpm_age = 1e9f;
     last_hit = 0.0f;
 }
 
@@ -647,6 +685,12 @@ void step(State& st, const Features& f, float dt, bool playing, bool reduced_mot
     const float lh = low_hit_of(f);
     const bool rise = lh > 0.25f && st.last_hit <= 0.25f;
     st.last_hit = lh;
+    if (playing && f.bpm_conf >= 0.5f && f.bpm > 1.0f) {
+        st.bpm_held = f.bpm;
+        st.bpm_age = 0.0f;
+    } else if (playing) {
+        st.bpm_age += dt;
+    }
     if (playing && (f.downbeat || rise)) st.pulse = maxf(st.pulse, f.downbeat ? 1.0f : 0.75f);
     if (dt > 0.0f) st.pulse *= std::exp(-dt / 0.18f);
     if (!playing && dt > 0.0f) {   // pause / stop: the envelope trail comes to rest with the levels (tau 0.16 s)
@@ -661,6 +705,31 @@ void step(State& st, const Features& f, float dt, bool playing, bool reduced_mot
         const float row[2] = {env_of(f, side), hit_of(f, side)};
         st.wing[side].push_on_clock(row, dt, kWingRate, playing && !reduced_motion);
     }
+}
+
+void overview_range(const float* pairs, int points, float* lo_db, float* hi_db) {
+    *lo_db = -36.0f;
+    *hi_db = 0.0f;
+    if (!pairs || points <= 0) return;
+    // 64-bin histogram of the per-point peak (max of L, R) over -60..0 dB: no heap, no sort.
+    int hist[64] = {};
+    float hi = -100.0f;
+    int n = 0;
+    for (int i = 0; i < points; ++i) {
+        const float db = peak_db(maxf(pairs[2 * i], pairs[2 * i + 1]));
+        if (db < -60.0f) continue;   // silence at the edges does not set the range
+        hi = maxf(hi, db);
+        const int b = static_cast<int>((db + 60.0f) * (64.0f / 60.0f));
+        hist[b < 0 ? 0 : (b > 63 ? 63 : b)]++;
+        ++n;
+    }
+    if (n == 0) return;
+    int acc = 0, b = 0;
+    while (b < 63 && (acc += hist[b]) < n / 10) ++b;
+    float lo = -60.0f + static_cast<float>(b) * (60.0f / 64.0f);
+    if (hi - lo < 4.0f) lo = hi - 4.0f;
+    *lo_db = lo;
+    *hi_db = hi;
 }
 
 int parse_playlist(const char* text, int bytes, Item* items, int max_items) {
@@ -721,7 +790,7 @@ void draw(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowOut& sh, 
         dl.set_color(kSlotInkDim, 0.5f);
         dl.line(rb.x, rb.cy(), rb.right(), rb.cy(), g.hair);
     }
-    header(dl, g, f, k, fe);
+    header(dl, g, f, k, fe, st);
     window_frame(dl, g, f, sh, scene, k);
     wings(dl, g, f, k, st, fe);
     strip(dl, g, f, k, fe);

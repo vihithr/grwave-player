@@ -13,7 +13,7 @@ namespace forms {
 namespace {
 
 constexpr float kMinRow = 0.004f;   // rows below this envelope draw nothing
-constexpr float kHot = 0.12f;       // heat above this draws the hit colour
+constexpr float kHot = 0.25f;       // heat above this draws the hit colour (the attack, not the tail)
 
 struct Rows {
     Rect area;
@@ -95,32 +95,36 @@ void ribs(DrawList& dl, const Look& k, const Rows& r, float a) {
 }
 
 // C-02 papel picado: cut-paper flags with swallowtail ends and punched holes, in three festival colours.
+// Body rows stay thin and calm so the row structure survives a loud master; the hit rows are taller,
+// brighter and glow, so the travelling kick reads against them.
 void flags(DrawList& dl, const Look& k, const Rows& r, float a) {
     const float p = r.pitch;
     static const int kCol[3] = {kAccent, kAccent2, kAccent3};
-    dl.set_glow(0.25f + 0.3f * k.surge);
     for (int pass = 0; pass < 4; ++pass) {   // three colours, then hit rows
-        k.color(dl, pass < 3 ? k.acc(kCol[pass]) : k.acc(kAccentHot), 0.9f * a);
+        const bool hot_pass = pass == 3;
+        dl.set_glow(hot_pass ? 0.35f + 0.35f * k.surge : 0.0f);
+        k.color(dl, hot_pass ? k.acc(kAccentHot) : k.acc(kCol[pass]), (hot_pass ? 1.0f : 0.62f) * a);
         for (int i = 0; i < r.n; ++i) {
             const float w = r.hw(i);
             if (w < kMinRow * r.reach) continue;
             const bool hot = r.h(i) >= kHot;
-            if (pass < 3 ? (hot || i % 3 != pass) : !hot) continue;
+            if (!hot_pass ? (hot || i % 3 != pass) : !hot) continue;
             const float fl = k.reduced ? 0.0f : std::sin(k.time * 2.3f + static_cast<float>(i) * 0.8f) * k.a->sway * 0.08f * w;
             const float x0 = r.cx - w + fl, x1 = r.cx + w + fl;
-            const float hh = 0.36f * p * minf(r.th(i), 1.35f);
+            const float hh = hot ? minf(0.24f * p * r.th(i), 0.44f * p) : 0.22f * p;
             const float yt = r.y(i) - hh, yb = r.y(i) + hh, yc = r.y(i);
             const float notch = minf(0.45f * p, 0.4f * w);
             const float xy[12] = {x0, yt, x1, yt, x1 - notch, yc, x1, yb, x0, yb, x0 + notch, yc};
             dl.polygon(6, xy);
         }
     }
-    // punched diamonds
+    dl.set_glow(0.0f);
+    // punched diamonds on the hit rows only (the cut-paper detail where the eye goes)
     k.color(dl, kSlotVoid, 0.95f * a);
-    const float d = 0.17f * p;
+    const float d = 0.15f * p;
     for (int i = 0; i < r.n; ++i) {
         const float w = r.hw(i);
-        if (w < 2.2f * p) continue;
+        if (w < 2.2f * p || r.h(i) < kHot) continue;
         const float fl = k.reduced ? 0.0f : std::sin(k.time * 2.3f + static_cast<float>(i) * 0.8f) * k.a->sway * 0.08f * w;
         const int holes = static_cast<int>((2.0f * w - 1.6f * p) / (1.6f * p));
         for (int j = 0; j < holes; ++j) {
@@ -130,7 +134,6 @@ void flags(DrawList& dl, const Look& k, const Rows& r, float a) {
             dl.polygon(4, xy);
         }
     }
-    dl.set_glow(0.0f);
 }
 
 // C-03 talisman strips: paper rows with invented cinnabar marks, hanging from the top and swinging

@@ -83,7 +83,7 @@ void spawn(State& s, const Features& ft, float body_w_u) {
     // shortcut: +-10 % per-figure jitter so a steady beat is not a row of clones; remove if
     // real tracks already vary enough through onset and crest.
     const float jit = 0.9f + 0.2f * hash01(static_cast<unsigned>(s.serial) * 747796405u + 3u);
-    const float h = (46.0f + 84.0f * drive) * jit;
+    const float h = (62.0f + 92.0f * drive) * jit;
     const float gap = 0.42f * h + 10.0f;
     float x = -0.45f * h;
     // Queue behind the last figure still waiting at the entrance.
@@ -122,6 +122,13 @@ void advance(State& s, const Frame& fr, const Features& ft, const kit::Music& mu
     if (!(dt > 0.0f)) return;
     s.t += dt;
     s.locked = mu.locked ? 1 : 0;
+    if (s.serial == 0) {   // first playing frame after a reset: the parade is already under way
+        for (int i = 0; i < 5; ++i) {
+            spawn(s, ft, body_w_u);
+            for (Figure& f : s.fig)
+                if (f.live && f.id == s.serial % 100) f.x = body_w_u * (0.86f - 0.18f * static_cast<float>(i));
+        }
+    }
     float target;
     if (mu.locked) {   // the parade travels one stride per beat
         target = clampf(kStride * mu.bpm / 60.0f / kBasePace, 0.3f, 2.4f);
@@ -412,10 +419,11 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     if (open > 0.01f) {
         k.color(dl, kSlotInkDim, 0.10f * k.r1 * (1.0f - k.r2));
         dl.rect(sx, st, sw, sh);
-        k.color(dl, k.acc(kAccentField), 0.20f * k.r2 * (1.0f - 0.5f * k.surge));
+        // a faint backlight: light fields (C-04 paper) must not turn the screen into a grey slab
+        k.color(dl, k.acc(kAccentField), 0.10f * k.r2 * (1.0f - 0.5f * k.surge));
         dl.rect(sx, st, sw, sh);
         if (k.surge > 0.01f) {
-            k.color(dl, k.acc(kAccentGlow), 0.26f * k.surge);
+            k.color(dl, k.acc(kAccentGlow), 0.14f * k.surge);
             dl.rect(sx, st, sw, sh);
         }
         k.color(dl, kSlotInkDim, 0.45f * open);

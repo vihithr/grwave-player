@@ -478,7 +478,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     g.cx = body.cx();
     g.cy = body.cy() + kDrop * g.S;
     g.hair = k.hair;
-    g.ring = 1.0f + 0.05f * mu.hold + 0.05f * mu.hit;
+    g.ring = 1.0f + 0.05f * mu.hold + 0.08f * mu.hit;   // a kick visibly opens the circle
     g.wf = k.reduced ? 1.0f : flare_width(m.flare_t);
     Candle cd[kN];
     place(g, cd);

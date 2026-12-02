@@ -19,6 +19,7 @@ void Activation::reset() {
     out_ = ActivationOut{};
     energy_avg_ = 0.0f;
     avg_init_ = false;
+    sig_t_ = 0.0f;
     hi_avg_ = 0.0f;
     hi_init_ = false;
     onset_base_ = 0.0f;
@@ -48,12 +49,17 @@ void Activation::update_signals(const float* bands, const float* levels, float d
     const float lv_l = levels ? sane(levels[0]) : 0.0f;
     const float lv_r = levels ? sane(levels[1]) : 0.0f;
     const float energy = 0.5f * (lv_l + lv_r);
+    // Running averages start as a cumulative mean and only reach their full time constant after that long
+    // (otherwise a quiet fade-in makes everything after it read "louder than average" for ~12 s).
+    if (playing && energy > 0.05f) sig_t_ += dt;
+    const float avg_tau = minf(p.energy_avg_s, maxf(1.0f, sig_t_));
+    const float mean_tau = minf(p.onset_mean_s, maxf(0.5f, sig_t_));
 
     // Loudness: absolute map blended with loudness relative to this track's own slow average.
     if (!avg_init_) {
         if (energy > 0.05f) { energy_avg_ = energy; avg_init_ = true; }
     } else {
-        energy_avg_ += (energy - energy_avg_) * follow_alpha(dt, p.energy_avg_s);
+        energy_avg_ += (energy - energy_avg_) * follow_alpha(dt, avg_tau);
     }
     const float e_abs = clamp01((energy - p.energy_lo) / maxf(p.energy_span, 1e-3f));
     const float e_rel = avg_init_ ? clamp01(p.rel_center + (energy - energy_avg_) * p.energy_rel_gain) : p.rel_center;
@@ -70,7 +76,7 @@ void Activation::update_signals(const float* bands, const float* levels, float d
     }
     const float rise = maxf(0.0f, low - onset_base_);
     onset_base_ += (low - onset_base_) * follow_alpha(dt, p.onset_base_s);
-    onset_mean_ += (rise - onset_mean_) * follow_alpha(dt, p.onset_mean_s);
+    onset_mean_ += (rise - onset_mean_) * follow_alpha(dt, mean_tau);
     const float onset = clampf(rise / maxf(onset_mean_, p.onset_floor), 0.0f, 10.0f);
 
     const float sum = lv_l + lv_r;
@@ -81,7 +87,7 @@ void Activation::update_signals(const float* bands, const float* levels, float d
     if (!hi_init_) {
         if (energy > 0.05f && hi > 0.005f) { hi_avg_ = hi; hi_init_ = true; }
     } else if (playing) {
-        hi_avg_ += (hi - hi_avg_) * follow_alpha(dt, p.energy_avg_s);
+        hi_avg_ += (hi - hi_avg_) * follow_alpha(dt, avg_tau);
     }
     const float h_abs = clamp01((hi - p.hi_lo) / maxf(p.hi_span, 1e-3f));
     const float h_rel = hi_init_ ? clamp01(p.rel_center + (hi - hi_avg_) / maxf(hi_avg_, p.hi_rel_floor) * p.hi_rel_gain) : p.rel_center;
@@ -91,6 +97,10 @@ void Activation::update_signals(const float* bands, const float* levels, float d
     // Phase 2c: a building phrase (loudness over the last 2 s above the last 6 s) reveals the costume,
     // a fading one lets it go. 0 at a flat phrase (phrase_lift 0.5), so steady material is unchanged.
     drive += p.w_lift * maxf(0.0f, (phrase_lift - 0.5f) * 2.0f);
+    // Warm-up: the relative terms (own running averages, onset mean) have not settled yet, so for the
+    // first warmup_s of signal the drive is capped, rising from warm_cap to 1.
+    const float warm = clamp01(sig_t_ / maxf(p.warmup_s, 1e-3f));
+    drive = minf(drive, p.warm_cap + (1.0f - p.warm_cap) * smooth01(warm));
     drive = playing ? unit(drive) : 0.0f;
     a_ += (drive - a_) * follow_alpha(dt, drive > a_ ? p.rise_s : p.fall_s);
 
@@ -137,9 +147,10 @@ void Activation::update_machine(float dt, bool playing, bool reduced_motion, con
             climax_ = 0.0f;
         }
     } else {
-        if (a_ > p.climax_level) climax_ += dt;
+        if (a_ > p.climax_level && sig_t_ >= p.warmup_s) climax_ += dt;
         else climax_ = maxf(0.0f, climax_ - 2.0f * dt);
-        if (!reduced_motion && playing && base_ == kManifest && dwell_ >= p.possess_after_manifest_s && cooldown_ <= 0.0f) {
+        if (!reduced_motion && playing && base_ == kManifest && dwell_ >= p.possess_after_manifest_s && cooldown_ <= 0.0f &&
+            sig_t_ >= p.warmup_s) {
             const bool surge = out_.onset > p.surge_onset && a_ > p.surge_level;
             const bool climax = climax_ >= p.climax_hold_s;
             if (surge || climax) {

@@ -401,7 +401,8 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
             ++n;
         }
         if (n < 2) continue;
-        k.color(dl, kSlotInk, 0.88f * (1.0f - ink_hot));
+        // MANIFEST: the pens write in the archetype's ink colour
+        k.color(dl, k.r2 > 0.5f ? k.acc(kAccent) : kSlotInk, 0.88f * (1.0f - ink_hot));
         dl.polyline(lw, n, xy);
         if (ink_hot > 0.01f) {
             dl.set_glow(glow);

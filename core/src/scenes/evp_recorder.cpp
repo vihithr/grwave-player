@@ -1,6 +1,6 @@
 // S-07 EVP RECORDER: a reel-to-reel spirit-voice recorder (electronic voice phenomena) in the stage window.
 // Adapted from the author's prior MIT project (see README Provenance): the DECK layout's linked reels,
-// tape head that drops on the hit, 7-segment timecode with a colon that blinks only while playing, and
+// tape head that drops on the hit, a 7-segment tape counter (reel turns, not play time: the face owns that), and
 // the PPM meter pair. Upgraded for GRʷAVE: the tape between the head and the take-up reel carries the
 // recorded signal (the live scope trace written onto the tape and carried away at tape speed), the
 // reels run on an elastic clock, and the archetype stamps the hubs, labels the spools and frames the bay.
@@ -12,7 +12,9 @@
 //   scope traces          the newest trace is printed onto the tape behind the head (amplitude = sample)
 //   env_l / env_r         PPM bars (48 cells, length = envelope; rms fallback before the bus lands)
 //   env_peak_l / _r       peak cell held; clip_l / clip_r latch lamps
-//   playing               colon blinks once a second while playing, steady when paused / stopped; REC lamp
+//   bpm / beat_phase      locked: reels turn one flange window per beat; beat lamp between the counter digits
+//   low_hit (rising)      an EVP take mark is printed on the tape and rides away to the take-up reel
+//   playing               REC lamp; counter and reels freeze when paused
 // States: DORMANT a neutral lab recorder in base slots; AWAKE accent seeps into the tape and the meter
 // tips; MANIFEST the archetype cap glyph is stamped on each hub and the corner glyph frames the bay;
 // POSSESSED the emblem matrix fills each spool label (lit by the spectrum) and the tape glows hot.
@@ -41,6 +43,9 @@ struct Mem {
     float kick;             // head drop envelope
     float tape[kTapeTrail]; // recorded samples, [0] = at the head
     float tape_acc;         // fractional tape advance in samples
+    unsigned char mark[kTapeTrail];   // EVP take marks riding the tape (1 = a low hit was printed here)
+    int hit_on;             // low_hit above threshold last frame (rising edge = a new take mark)
+    int pending_mark;       // a hit landed since the last tape step
 };
 static_assert(sizeof(Mem) <= kSceneMemBytes, "EVP RECORDER state exceeds scene memory");
 
@@ -70,54 +75,104 @@ struct Reel {
     float cx, cy, r, hub;
 };
 
-void draw_reel(DrawList& dl, const forms::Look& k, const Frame& f, const Reel& rl, float spin, float hair, float u,
-               int side) {
+// One window of the flange: an annular sector (a0..a1 between r0 and r1) as a closed outline.
+void window_outline(DrawList& dl, float cx, float cy, float r0, float r1, float a0, float a1, float lw) {
+    constexpr int kSeg = 6;
+    float xy[2 * (2 * (kSeg + 1) + 1)];
+    int n = 0;
+    for (int i = 0; i <= kSeg; ++i) {
+        const float a = a0 + (a1 - a0) * static_cast<float>(i) / kSeg;
+        xy[n++] = cx + std::cos(a) * r1;
+        xy[n++] = cy + std::sin(a) * r1;
+    }
+    for (int i = kSeg; i >= 0; --i) {
+        const float a = a0 + (a1 - a0) * static_cast<float>(i) / kSeg;
+        xy[n++] = cx + std::cos(a) * r0;
+        xy[n++] = cy + std::sin(a) * r0;
+    }
+    xy[n++] = xy[0];
+    xy[n++] = xy[1];
+    dl.polyline(lw, n / 2, xy);
+}
+
+// Filled annular sector as n convex quads (the current colour).
+void fill_sector(DrawList& dl, float cx, float cy, float r0, float r1, float a0, float a1, int n) {
+    for (int i = 0; i < n; ++i) {
+        const float b0 = a0 + (a1 - a0) * static_cast<float>(i) / n;
+        const float b1 = a0 + (a1 - a0) * static_cast<float>(i + 1) / n;
+        const float q[8] = {cx + std::cos(b0) * r0, cy + std::sin(b0) * r0, cx + std::cos(b0) * r1,
+                            cy + std::sin(b0) * r1, cx + std::cos(b1) * r1, cy + std::sin(b1) * r1,
+                            cx + std::cos(b1) * r0, cy + std::sin(b1) * r0};
+        dl.polygon(4, q);
+    }
+}
+
+// A spool: fixed flange (radius F) with three rotating windows, the tape pack (radius r = progress)
+// seen through them, and the hub. The windows make the rotation readable at full reel size.
+void draw_reel(DrawList& dl, const forms::Look& k, const Frame& f, const Reel& rl, float F, float spin, float hair,
+               float u) {
     float xy[16];
-    // tape pack: opaque platter, wound rings every 6 units
-    octagon(rl.cx, rl.cy, rl.r, 0.0f, xy);
+    const float lw = maxf(hair, 1.0f * u);
+    const int ink = k.r1 > 0.01f ? k.acc(kAccent) : kSlotInk;
+    // flange disc
+    octagon(rl.cx, rl.cy, F, 0.0f, xy);
     k.color(dl, kSlotScreen, 1.0f);
     dl.polygon(8, xy);
-    const int pack = k.r1 > 0.01f ? k.acc(kAccentInk) : kSlotInk;
-    k.color(dl, pack, 0.16f + 0.10f * k.r1);
+    // tape pack: oxide-dark disc with its winding, radius = how much tape this spool holds
+    octagon(rl.cx, rl.cy, rl.r, 0.0f, xy);
+    k.color(dl, k.r1 > 0.01f ? k.acc(kAccent) : kSlotInkDim, 0.14f + 0.08f * k.r1);
     dl.polygon(8, xy);
-    k.color(dl, kSlotInkDim, 0.35f);
-    for (float rr = rl.r - 6.0f * u; rr > rl.hub + 2.0f * u; rr -= 6.0f * u) oct_ring(dl, rl.cx, rl.cy, rr, hair);
-    k.color(dl, kSlotInkDim, 0.85f);
-    oct_ring(dl, rl.cx, rl.cy, rl.r, maxf(hair, 1.0f * u));
-    // aiming stubs on the cardinal points (static chassis)
-    for (int i = 0; i < 4; ++i) {
-        const float a = static_cast<float>(i) * 0.5f * kPi;
-        dl.line(rl.cx + std::cos(a) * (rl.r + 2.0f * u), rl.cy + std::sin(a) * (rl.r + 2.0f * u),
-                rl.cx + std::cos(a) * (rl.r + 7.0f * u), rl.cy + std::sin(a) * (rl.r + 7.0f * u), hair);
+    k.color(dl, k.r1 > 0.01f ? k.acc(kAccent) : kSlotInkDim, 0.28f);
+    for (float rr = rl.r - 5.0f * u; rr > rl.hub + 2.0f * u; rr -= 5.0f * u) oct_ring(dl, rl.cx, rl.cy, rr, hair);
+    k.color(dl, ink, 0.75f);
+    oct_ring(dl, rl.cx, rl.cy, rl.r, hair);
+    // the flange is solid: three spokes, the inner ring and the rim cover the pack, which shows only
+    // through three windows turning with the reel (one window per beat once the tempo is locked)
+    const float w0 = rl.hub * 1.25f, w1 = F * 0.90f, half = 0.62f;
+    k.color(dl, kSlotScreen, 1.0f);
+    fill_sector(dl, rl.cx, rl.cy, w1, F * 0.92f, 0.0f, kTau, 24);   // inside the octagon's edge radius
+    fill_sector(dl, rl.cx, rl.cy, rl.hub, w0, 0.0f, kTau, 12);
+    for (int i = 0; i < 3; ++i) {
+        const float a = spin + static_cast<float>(i) * kTau / 3.0f;
+        fill_sector(dl, rl.cx, rl.cy, w0 - hair, w1 + hair, a + half, a + kTau / 3.0f - half, 4);
+    }
+    k.color(dl, ink, 0.85f);
+    for (int i = 0; i < 3; ++i) {
+        const float a = spin + static_cast<float>(i) * kTau / 3.0f;
+        window_outline(dl, rl.cx, rl.cy, w0, w1, a - half, a + half, hair);
     }
     // POSSESSED: the spool label is the archetype emblem as a dot matrix lit by the spectrum
     if (k.surge > 0.02f && k.a->emblem.matrix) {
-        const float gs = rl.r * 1.1f;
+        const float gs = F * 1.05f;
         glyph::matrix(dl, k.a->emblem, Rect{rl.cx - 0.5f * gs, rl.cy - 0.5f * gs, gs, gs}, f.bands, kBandCount,
-                      k.surge, 0.72f, k.acc(kAccentHot), 0.55f * k.surge * k.alpha, k.acc(kAccentField),
-                      0.18f * k.surge * k.alpha);
+                      k.surge, 0.72f, k.acc(kAccentHot), 0.60f * k.surge * k.alpha, k.acc(kAccent),
+                      0.28f * k.surge * k.alpha);
     }
-    // hub: lock ring + three rotating vanes + pin
+    k.color(dl, kSlotInkDim, 0.9f);
+    oct_ring(dl, rl.cx, rl.cy, F, lw);
+    // aiming stubs on the cardinal points (static chassis)
+    for (int i = 0; i < 4; ++i) {
+        const float a = static_cast<float>(i) * 0.5f * kPi;
+        dl.line(rl.cx + std::cos(a) * (F + 2.0f * u), rl.cy + std::sin(a) * (F + 2.0f * u),
+                rl.cx + std::cos(a) * (F + 7.0f * u), rl.cy + std::sin(a) * (F + 7.0f * u), hair);
+    }
+    // hub: lock ring + three rotating vanes + label
     octagon(rl.cx, rl.cy, rl.hub, 0.0f, xy);
     k.color(dl, kSlotScreen, 1.0f);
     dl.polygon(8, xy);
     k.color(dl, kSlotInkDim, 0.9f);
     oct_ring(dl, rl.cx, rl.cy, rl.hub, hair);
-    const float vane_lw = maxf(hair, 1.0f * u);
-    k.color(dl, k.r1 > 0.01f ? k.acc(kAccent) : kSlotInk, 0.9f);
+    k.color(dl, ink, 0.9f);
     for (int i = 0; i < 3; ++i) {
-        const float a = spin * (side ? 1.0f : 1.0f) + static_cast<float>(i) * kTau / 3.0f;
-        const float r0 = rl.hub * 0.22f, r1 = rl.hub * 0.78f;
-        const float v[8] = {rl.cx + std::cos(a - 0.35f) * r0, rl.cy + std::sin(a - 0.35f) * r0,
-                            rl.cx + std::cos(a) * r1,         rl.cy + std::sin(a) * r1,
-                            rl.cx + std::cos(a + 0.35f) * r0, rl.cy + std::sin(a + 0.35f) * r0,
-                            rl.cx + std::cos(a - 0.35f) * r0, rl.cy + std::sin(a - 0.35f) * r0};
-        dl.polyline(vane_lw, 4, v);
+        const float a = spin + kPi / 3.0f + static_cast<float>(i) * kTau / 3.0f;
+        const float r0 = rl.hub * 0.55f, r1 = rl.hub * 0.92f;
+        dl.line(rl.cx + std::cos(a) * r0, rl.cy + std::sin(a) * r0, rl.cx + std::cos(a) * r1,
+                rl.cy + std::sin(a) * r1, lw);
     }
     // MANIFEST: the cap glyph stamped on the hub (does not rotate: a label, not a vane)
     if (k.r2 > 0.01f) {
-        const float gs = rl.hub * 0.62f;
-        k.color(dl, k.acc(kAccentHot), 0.9f * k.r2);
+        const float gs = rl.hub * 0.85f;
+        k.color(dl, k.acc(kAccentHot), 0.95f * k.r2);
         glyph::stroke(dl, k.a->cap, glyph::Xform{rl.cx - 0.5f * gs, rl.cy - 0.5f * gs, gs, 0}, maxf(hair, 0.8f * u));
     } else {
         const float pin = maxf(2.0f * hair, kit::snap(3.0f * u, hair));
@@ -161,12 +216,20 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     float px = c.px > 0.0f ? c.px : kit::snap(1.3f * u, hair);
     if (px < hair) px = hair;
     const kit::Music mu = kit::read(f, c.dt, &m.prev_beat);
-    m.spin.step(mu.dt, mu.playing, 2.2f, 1.6f, mu.hold, 3.0f, mu.hit);
+    // Locked tempo: the reels turn one window (a third of a turn) per beat, a hit tugs them forward.
+    const float spin_base = mu.locked ? kTau / 3.0f * mu.bpm / 60.0f : 2.2f;
+    const float spin_hold = mu.locked ? 0.6f : 1.6f, spin_hit = mu.locked ? 2.0f : 3.0f;
+    m.spin.step(mu.dt, mu.playing, spin_base, spin_hold, mu.hold, spin_hit, mu.hit);
     k.time = m.spin.t;
     if (mu.dt > 0.0f) m.kick = maxf(mu.hit, m.kick * std::exp(-mu.dt / 0.10f));
+    const int hit_on = mu.hit > kit::kHitOn ? 1 : 0;
+    if (mu.playing && hit_on && !m.hit_on) m.pending_mark = 1;
+    if (mu.playing) m.hit_on = hit_on;
     if (mu.jumped) {   // seek: the tape so far is erased, the reels keep their angle
         m.kick = 0.0f;
+        m.pending_mark = 0;
         for (float& t : m.tape) t = 0.0f;
+        std::memset(m.mark, 0, sizeof(m.mark));
     }
     const float p = f.duration_s > 0.0f ? clamp01(f.position_s / f.duration_s) : 0.0f;
     const float enter = k.reduced ? 1.0f : smooth01(c.cut_t);
@@ -227,7 +290,10 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
             while (m.tape_acc >= 1.0f && guard++ < 8) {
                 m.tape_acc -= 1.0f;
                 std::memmove(m.tape + 1, m.tape, sizeof(float) * (kTapeTrail - 1));
+                std::memmove(m.mark + 1, m.mark, kTapeTrail - 1);
                 m.tape[0] = sample;
+                m.mark[0] = static_cast<unsigned char>(m.pending_mark);
+                m.pending_mark = 0;
             }
             if (m.tape_acc >= 1.0f) m.tape_acc = 0.0f;
         }
@@ -240,6 +306,18 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         }
         k.color(dl, k.r2 > 0.5f ? k.acc(kAccentHot) : kSlotPrimary, 0.9f);
         dl.polyline(hair, kTapeTrail, xy);
+        // EVP take marks: each low hit prints a notch on the tape that rides away to the take-up reel
+        const float mk = 9.0f * u;
+        for (int i = 0; i < kTapeTrail; ++i) {
+            if (!m.mark[i]) continue;
+            const float t = static_cast<float>(i) / (kTapeTrail - 1);
+            const float x = kit::snap(xy[2 * i], hair), y = hy + (gy - hy) * t;
+            k.color(dl, k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotWarn, 1.0f - 0.6f * t);
+            dl.line(x, y - mk, x, y + 0.5f * mk, maxf(hair, kit::snap(1.0f * u, hair)));
+            const float tri[8] = {x - 3.0f * u, y - mk - 4.0f * u, x + 3.0f * u, y - mk - 4.0f * u, x, y - mk,
+                                  x - 3.0f * u, y - mk - 4.0f * u};
+            dl.polyline(hair, 4, tri);
+        }
     }
     // guide rollers
     for (float gx : {g1x, g2x}) {
@@ -259,8 +337,8 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         k.color(dl, hot ? (k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotWarn) : kSlotInkDim, hot ? 1.0f : 0.6f);
         dl.rect(hx - 0.5f * w1 + hair, hy + 1.0f * u, w1 - 2.0f * hair, maxf(hair, kit::snap((hot ? 2.0f : 1.0f) * u, hair)));
     }
-    draw_reel(dl, k, f, left, m.spin.t, hair, u, 0);
-    draw_reel(dl, k, f, right, m.spin.t, hair, u, 1);
+    draw_reel(dl, k, f, left, Rmax, m.spin.t, hair, u);
+    draw_reel(dl, k, f, right, Rmax, m.spin.t, hair, u);
 
     // ---- VFD timecode window between the reels
     {
@@ -275,10 +353,11 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         k.color(dl, kSlotInkDim, 0.7f);
         dl.rect_stroke(vfd.x, vfd.y, vfd.w, vfd.h, hair);
         k.color(dl, kSlotHudDim, 1.0f);
-        pixel_font::draw(dl, vfd.x + 6.0f * u, vfd.y + 4.0f * u, px, "EVP // TAPE TIME", kAlignLeft, 1.0f, f.text_sink);
-        const int secs = f.position_s > 0.0f ? static_cast<int>(f.position_s) : 0;
-        const int mm = (secs / 60) % 100, ss = secs % 60;
-        const int dv[4] = {mm / 10, mm % 10, ss / 10, ss % 10};
+        pixel_font::draw(dl, vfd.x + 6.0f * u, vfd.y + 4.0f * u, px, "EVP // COUNTER", kAlignLeft, 1.0f, f.text_sink);
+        // a mechanical tape counter: take-up reel turns on the reel clock (the face owns the play time),
+        // so it freezes on pause, keeps counting through a seek and clears on stop / track change
+        const int revs = static_cast<int>(maxf(0.0f, m.spin.t) / kTau) % 10000;
+        const int dv[4] = {revs / 1000, (revs / 100) % 10, (revs / 10) % 10, revs % 10};
         const float dy = vfd.y + lab + 6.0f * u;
         float dx[4];
         float xx = hx - 0.5f * tw0;
@@ -291,12 +370,12 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         const int seg = k.r1 > 0.01f ? k.acc(kAccent) : kSlotPrimary;
         k.color(dl, seg, 1.0f);
         for (int i = 0; i < 4; ++i) shapes::seven_seg(dl, dx[i], dy, dw, dh, t, dv[i], true);
-        // colon: blinks once a second only while playing (phase from the playhead), steady otherwise
-        const bool on = !mu.playing || std::fmod(f.position_s, 1.0f) < 0.5f;
+        // beat lamp between the digit pairs: lit for the first quarter of each beat once the tempo is
+        // locked (on the hit before that), dark when not playing
+        const bool on = mu.playing && (mu.locked ? mu.beat_phase < 0.25f : mu.hit > kit::kHitOn);
         k.color(dl, on ? seg : kSlotGrid, 1.0f);
-        const float cx = dx[1] + dw + 0.5f * colon;
-        dl.rect(cx - 0.5f * t, dy + dh * 0.3f, t, t);
-        dl.rect(cx - 0.5f * t, dy + dh * 0.62f, t, t);
+        const float cx = dx[1] + dw + 0.5f * colon, bs = 2.0f * t;
+        dl.rect(cx - 0.5f * bs, dy + 0.5f * (dh - bs), bs, bs);
         // status row: REC lamp, SYNC on hit, tempo
         const float sy = dy + dh + 5.0f * u;
         const float lamp = kit::snap(4.0f * u, hair);
@@ -367,7 +446,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         r.t.append("HEAD ");
         r.t.append_fixed1(drop / u);
         r.t.append("  SPIN ");
-        r.t.append_fixed1(2.2f + 1.6f * mu.hold + 3.0f * mu.hit);
+        r.t.append_fixed1(mu.playing ? spin_base + spin_hold * mu.hold + spin_hit * mu.hit : 0.0f);
         r.t.append(" RAD/S");
         k.color(dl, kSlotHudDim, 1.0f);
         pixel_font::draw(dl, B.right() - 10.0f * u, ry, px, r.str(), kAlignRight, 1.0f, f.text_sink);

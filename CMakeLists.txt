@@ -125,6 +125,20 @@ if(GRWAVE_BUILD_TESTS)
     scene_registry_and_abi
     activation_relative_terms_orchestral_and_brickwalled
     every_scene_fits_capacity_in_possessed_wipe_at_2560x1440_and_390x844
+    features2c_left_only_leaves_the_right_channel_at_floor
+    features2c_low_hit_rises_within_30ms_of_a_kick_and_is_frame_rate_independent
+    features2c_pause_decays_to_rest_and_takes_no_hits
+    features2c_seek_clears_envelopes_and_tempo_small_moves_do_not
+    features2c_stop_clears_everything
+    features2c_clip_latch_holds_one_second_per_channel
+    features2c_tail_and_peak_tick
+    features2c_loudness_xy_gain_and_phrase_lift
+    features2c_lu_short_is_cleared_on_reset_and_ignores_a_stale_window
+    activation_warm_up_blocks_possessed_and_caps_the_drive
+    stable_lock_dwells_switches_on_margin_and_smooths
+    tempo_click_trains_128_and_88_lock_and_phase
+    tempo_downbeat_follows_the_accented_beat
+    tempo_silence_noise_and_pause_do_not_lock_or_drift
   )
   foreach(t IN LISTS GRWAVE_TEST_NAMES)
     add_test(NAME ${t} COMMAND grwave_tests ${t})

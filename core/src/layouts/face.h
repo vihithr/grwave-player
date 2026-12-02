@@ -36,7 +36,7 @@ constexpr Rect kOverview{12.0f, 468.0f, 688.0f, 24.0f};
 constexpr Rect kList{12.0f, 497.0f, 688.0f, 37.0f};    // two rows of track cells
 constexpr Rect kBay{712.0f, 453.0f, 238.0f, 83.0f};    // telemetry bay
 
-constexpr int kListCols = 4;
+constexpr int kListCols = 3;   // three wide cells per row: a title reads to ~22 characters
 constexpr int kListRows = 2;
 constexpr int kListPage = kListCols * kListRows;
 constexpr int kWingRows = 43;                     // head row in the middle, 21 each side
@@ -62,15 +62,23 @@ struct Data {
     int count = 0;
     int current = -1;                  // index shown as the playing cell (the ended track in SIGNAL LOST)
     int page = 0;
+    // display range of the overview peaks in dB (set once per track; shape remap, not a dB scale)
+    float ov_lo_db = -36.0f, ov_hi_db = 0.0f;
 };
 
 // Parses "<duration_s>\t<title>\n" lines. Returns the item count (<= max_items).
 int parse_playlist(const char* text, int bytes, Item* items, int max_items);
 
+// Display range of an overview: lo = 10th percentile of the per-point peak dB, hi = the track max,
+// at least 4 dB apart, so a compressed master still shows its shape. Allocation-free.
+void overview_range(const float* pairs, int points, float* lo_db, float* hi_db);
+
 // ---- per-context face state (no heap; reset on stop / track change / seek) ---------------------------
 struct State {
     HistoryRing<kWingHistory, 2> wing[2];   // per channel: [envelope, hit]
     float pulse = 0.0f;                     // playing-cell lamp, set on downbeat / low hit, ~180 ms release
+    float bpm_held = 0.0f;                  // last locked tempo, shown dimmed while paused or briefly unlocked
+    float bpm_age = 1e9f;                   // seconds of playing since the lock was last seen
     float clock = 0.0f;                     // face motion clock: frozen while not playing
     float last_hit = 0.0f;
     void reset();

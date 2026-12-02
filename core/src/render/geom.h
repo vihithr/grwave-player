@@ -1,8 +1,6 @@
 // Small geometry helpers shared by render, costumes and layouts.
 #pragma once
 
-#include <cmath>
-
 namespace grwave {
 
 struct Rect {
@@ -43,14 +41,6 @@ inline float hash01(unsigned v) {
     v *= 0x846ca68bu;
     v ^= v >> 16;
     return static_cast<float>(v & 0xFFFFFFu) / 16777215.0f;
-}
-
-// Display-only level remap (adapted from the author's prior MIT project, see README Provenance):
-// a noise floor then gamma 1.5, so quiet passages read quiet and mastered music still swings.
-// Used for meter widths drawn against a fixed scale; the data itself is never changed.
-inline float display_level(float v, float floor = 0.3f) {
-    const float y = (unit(v) - floor) / (1.0f - floor);
-    return y <= 0.0f ? 0.0f : (y >= 1.0f ? 1.0f : y * std::sqrt(y));
 }
 
 }  // namespace grwave

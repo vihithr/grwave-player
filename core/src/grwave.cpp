@@ -378,6 +378,7 @@ void grwave_set_overview(grwave_ctx* ctx, int points) {
         ctx->overview[i] = finite(v) ? clamp01(v < 0.0f ? -v : v) : 0.0f;
     }
     ctx->overview_points = points;
+    face::overview_range(ctx->overview, points, &ctx->ov_lo_db, &ctx->ov_hi_db);
 }
 
 char* grwave_playlist_buffer(grwave_ctx* ctx) { return ctx ? ctx->playlist : nullptr; }

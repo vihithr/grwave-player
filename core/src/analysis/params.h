@@ -37,6 +37,8 @@ struct ActivationParams {
     // Phase 2c: a building phrase (phrase_lift > 0.5) adds up to w_lift to the drive; a fading one adds nothing
     // (symmetric lift made DORMANT share and transitions grow in the offline runs, see the P-B report).
     float w_lift = 0.30f;
+    float warmup_s = 10.0f;          // seconds of signal before POSSESSED may start and the drive is uncapped
+    float warm_cap = 0.62f;          // drive cap at the start of the warm-up (MANIFEST still reachable)
     float onset_norm = 3.0f;
 
     // energy_n = energy_abs_mix * map(energy) + (1 - energy_abs_mix) * relative loudness.

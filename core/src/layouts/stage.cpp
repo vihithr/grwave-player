@@ -14,7 +14,6 @@ namespace stage {
 
 namespace {
 
-const char* const kStateName[4] = {"DORMANT", "AWAKE", "MANIFEST", "POSSESSED"};
 
 // Terminated line buffer.
 struct Line {
@@ -38,7 +37,6 @@ float device_px(float units, float u, float dpr) {
     return (d < 1.0f ? 1.0f : d) / dpr;
 }
 
-int clamp_state(int s) { return s < 0 ? 0 : (s > 3 ? 3 : s); }
 
 }  // namespace
 
