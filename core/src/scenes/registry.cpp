@@ -40,6 +40,13 @@ GRWAVE_PENDING_SCENE(kSceneEmfSweep, "S-05", "EMF SWEEP", "CONTACT")
 GRWAVE_PENDING_SCENE(kSceneGate, "S-06", "GATE", "GATE")
 GRWAVE_PENDING_SCENE(kSceneEvpRecorder, "S-07", "EVP RECORDER", "TAPE")
 GRWAVE_PENDING_SCENE(kSceneSpectralRecord, "S-08", "SPECTRAL RECORD", "HISTORY")
+GRWAVE_PENDING_SCENE(kSceneHexDump, "S-09", "HEX DUMP", "ROWS")
+GRWAVE_PENDING_SCENE(kSceneDescent, "S-10", "DESCENT", "DEPTH")
+GRWAVE_PENDING_SCENE(kSceneCrossing, "S-11", "CROSSING", "THRESHOLD")
+GRWAVE_PENDING_SCENE(kSceneLissajous, "S-12", "LISSAJOUS", "PHASE")
+GRWAVE_PENDING_SCENE(kSceneShutter, "S-13", "SHUTTER", "APERTURE")
+GRWAVE_PENDING_SCENE(kSceneWeave, "S-14", "WEAVE", "WIDTH")
+GRWAVE_PENDING_SCENE(kSceneContacts, "S-15", "CONTACTS", "CONTACT")
 
 #undef GRWAVE_PENDING_SCENE
 
@@ -47,7 +54,9 @@ namespace {
 // Addresses resolve at link time, so a strong definition elsewhere wins over the placeholder.
 const Scene* const kScenes[] = {&kSceneTelemetry,  &kSceneCandleCircle, &kSceneProcession,
                                 &kScenePolygraph,  &kSceneEmfSweep,     &kSceneGate,
-                                &kSceneEvpRecorder, &kSceneSpectralRecord};
+                                &kSceneEvpRecorder, &kSceneSpectralRecord, &kSceneHexDump,
+                                &kSceneDescent,    &kSceneCrossing,     &kSceneLissajous,
+                                &kSceneShutter,    &kSceneWeave,        &kSceneContacts};
 constexpr int kSceneCount = static_cast<int>(sizeof(kScenes) / sizeof(kScenes[0]));
 }  // namespace
 
