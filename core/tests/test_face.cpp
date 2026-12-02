@@ -108,11 +108,22 @@ GW_TEST(face_playlist_overview_page_and_hit_test) {
         const stage::Geo g = stage::fit(Rect{0.0f, 0.0f, 390.0f, 844.0f}, 3.0f);
         GW_CHECK(g.lay.portrait && g.u > 0.8f);
         const Rect L = g.lay.list;
-        const float ch = (L.h - 5.0f * 4.0f) / 6.0f;
+        const int rows = g.lay.list_rows;
+        // the stacked face uses the whole upright screen: more rows than a page, no letterbox band
+        GW_CHECK_MSG(rows > face::kListPage && rows <= stage::kPortraitMaxRows, "portrait rows %d", rows);
+        GW_CHECK_MSG(g.st.h >= 0.97f * 844.0f, "portrait face %.0f of 844 px", g.st.h);
+        GW_CHECK(g.lay.wing_r.y > g.lay.wing_l.bottom());   // L and R are two bars
+        const float ch = (L.h - static_cast<float>(rows - 1) * 4.0f) / static_cast<float>(rows);
         const float* hp = grwave_hit_test(c2, g.sx(L.x + 5.0f), g.sy(L.y + 3.0f * (ch + 4.0f) + 2.0f));
         GW_CHECK_MSG(hp[0] == 4.0f, "portrait add %f", hp[0]);
         hp = grwave_hit_test(c2, g.sx(L.x + 5.0f), g.sy(L.y + 1.0f * (ch + 4.0f) + 2.0f));
         GW_CHECK_MSG(hp[0] == 1.0f && hp[1] == 1.0f, "portrait track %f %f", hp[0], hp[1]);
+        // a long list on its last page: the screen is pulled back to stay full (20 tracks, page 4/4)
+        write_playlist(c2, "1\tA\n1\tB\n1\tC\n1\tD\n1\tE\n1\tF\n1\tG\n1\tH\n1\tI\n1\tJ\n1\tK\n1\tL\n1\tM\n1\tN\n1\tO\n1\tP\n1\tQ\n1\tR\n1\tS\n1\tT\n", 19);
+        hp = grwave_hit_test(c2, g.sx(L.x + 5.0f), g.sy(L.y + 2.0f));
+        GW_CHECK_MSG(hp[0] == 1.0f && hp[1] == static_cast<float>(20 - rows), "portrait first row %f %f", hp[0], hp[1]);
+        hp = grwave_hit_test(c2, g.sx(L.x + 5.0f), g.sy(L.y + static_cast<float>(rows - 1) * (ch + 4.0f) + 2.0f));
+        GW_CHECK_MSG(hp[0] == 1.0f && hp[1] == 19.0f, "portrait last row %f %f", hp[0], hp[1]);
         grwave_destroy(c2);
     }
     to_css(ctx, 480.0f, 200.0f, &x, &y);   // the stage window is not a control

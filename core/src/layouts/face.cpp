@@ -86,7 +86,9 @@ void header(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look
     const Archetype& arch = *k.a;
     const float u = g.u, px = g.px, pm = g.px_mark;
     const Rect H = R(g, g.lay.header);
-    const float hy = H.cy();
+    // portrait: two rows (mark, transport, state, tempo | archetype, bar, loudness)
+    const bool two = g.lay.portrait;
+    const float hy = two ? g.sy(g.lay.header.y + 12.0f) : H.cy();
     const float gap = 8.0f * px;
     const float left = g.snap(g.sx(g.lay.header.x + 10.0f)), right = g.snap(g.sx(g.lay.header.right() - 10.0f));
 
@@ -95,6 +97,7 @@ void header(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look
     dl.set_glow(0.0f);
     const float ty = g.snap(hy - 3.5f * px);
     const float th = 7.0f * px;
+    const float ty2 = two ? g.snap(g.sy(g.lay.header.y + 29.0f) - 3.5f * px) : ty;
 
     // right cluster strings
     const int s = clamp_state(act.state);
@@ -156,6 +159,12 @@ void header(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look
     int ai = 0, si = 0;
     bool show_bar = locked, show_lu = true;
     auto fits = [&]() {
+        if (two) {
+            const float r1 = w_tr + gap + pixel_font::width(sv[si], px) + gap + w_bpm;
+            const float l2 = left + sw + 2.0f * px + pixel_font::width(av[ai], px) + gap;
+            const float r2 = (show_bar ? w_bar : 0.0f) + (show_lu ? w_lu : 0.0f);
+            return x + gap + r1 <= right && l2 + r2 <= right;
+        }
         const float l = x + gap + sw + 2.0f * px + pixel_font::width(av[ai], px) + gap;
         const float r = w_tr + gap + pixel_font::width(sv[si], px) + gap + w_bpm + (show_bar ? w_bar : 0.0f) +
                         (show_lu ? gap + w_lu : 0.0f);
@@ -171,21 +180,22 @@ void header(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look
         else break;
     }
     // archetype swatch + name
-    const float ax = x + gap;
+    const float ax = two ? left : x + gap;
     dl.set_color(k.acc(kAccent), 0.25f + 0.75f * k.r1);
-    dl.rect(g.snap(ax), ty, sw, th);
-    txt(dl, f, ax + sw + 2.0f * px, ty, px, kSlotHud, 1.0f, av[ai]);
+    dl.rect(g.snap(ax), ty2, sw, th);
+    txt(dl, f, ax + sw + 2.0f * px, ty2, px, kSlotHud, 1.0f, av[ai]);
 
     // right cluster, right to left
     float rx = right;
     if (show_lu) {
-        txt(dl, f, rx, ty, px, kSlotHudDim, 1.0f, lu.str(), kAlignRight);
+        txt(dl, f, rx, ty2, px, kSlotHudDim, 1.0f, lu.str(), kAlignRight);
         rx -= w_lu + gap;
     }
     if (show_bar) {
-        txt(dl, f, rx, ty, px, kSlotHud, 1.0f, bar.str(), kAlignRight);
+        txt(dl, f, rx, ty2, px, kSlotHud, 1.0f, bar.str(), kAlignRight);
         rx -= w_bar;
     }
+    if (two) rx = right;   // row 1 starts again at the right edge
     {
         const float w = txt(dl, f, rx, ty, px, locked ? kSlotHud : kSlotHudDim, 1.0f, bpm.str(), kAlignRight);
         // beat dot: lit for the first quarter of each beat, bigger on the downbeat (geometry, not glow)
@@ -273,53 +283,49 @@ void window_frame(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowO
 void wings(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look& k, const State& st,
            const Features& fe) {
     const float u = g.u, px = g.px, hair = g.hair;
-    if (g.lay.portrait) {   // portrait: one horizontal bar, L grows left from the centre, R grows right
-        const Rect B = R(g, g.lay.wing_l);
-        const float th = 7.0f * px, ty = g.snap(B.cy() - 0.5f * th);
+    if (g.lay.portrait) {   // portrait: two stacked horizontal level bars, L above R, both grow rightward
         const float lamp = g.snap(5.0f * px);
-        const float lab = pixel_font::width("L", px) + 3.0f * px + lamp + 4.0f * u;
-        const float x0 = g.snap(B.x + lab), x1 = g.snap(B.right() - lab), cx = g.snap(0.5f * (x0 + x1));
-        const float half = cx - x0;
+        const float th = 7.0f * px;
+        const float lab = lamp + 3.0f * px + pixel_font::width("L", px) + 5.0f * u;
         for (int side = 0; side < 2; ++side) {
+            const Rect B = R(g, side == 0 ? g.lay.wing_l : g.lay.wing_r);
             const bool clip = side == 0 ? fe.clip_l : fe.clip_r;
-            const float lx = side == 0 ? B.x : g.snap(B.right() - lamp);
-            const float tx = side == 0 ? g.snap(B.x + lamp + 3.0f * px) : g.snap(B.right() - lamp - 3.0f * px);
-            txt(dl, f, tx, ty, px, kSlotHudDim, 1.0f, side == 0 ? "L" : "R", side == 0 ? kAlignLeft : kAlignRight);
+            const float cy = B.cy();
+            // channel lamp (clip latch) + tag
             dl.set_color(clip ? kSlotWarn : kSlotInkDim, clip ? 1.0f : 0.8f);
-            if (clip) dl.rect(lx, g.snap(B.cy() - 0.5f * lamp), lamp, lamp);
-            else dl.rect_stroke(lx, g.snap(B.cy() - 0.5f * lamp), lamp, lamp, hair);
-        }
-        // the empty scale: a slot, 10 % ticks each way, a centre axis
-        const float slot_h = g.snap(0.5f * B.h);
-        dl.set_color(kSlotGrid, 0.9f);
-        dl.rect(x0, g.snap(B.cy() - 0.5f * slot_h), x1 - x0, slot_h);
-        dl.set_color(kSlotInkDim, 0.75f);
-        for (int i = 0; i <= 10; ++i) {
-            const float len = (i % 5 == 0 ? 0.5f : 0.25f) * B.h;
-            const float dx = half * static_cast<float>(i) / 10.0f;
-            dl.line(g.snap(cx - dx), B.y, g.snap(cx - dx), B.y + len, hair);
-            dl.line(g.snap(cx + dx), B.bottom() - len, g.snap(cx + dx), B.bottom(), hair);
-        }
-        if (possessed(k) > 0.01f) {
-            dl.set_color(k.acc(kAccentHot), possessed(k));
-            dl.rect(x0 - 2.0f * hair, B.y, 2.0f * hair, B.h);
-            dl.rect(x1, B.y, 2.0f * hair, B.h);
-        }
-        // envelope = bar length; a hit thickens it (geometry, not brightness)
-        for (int side = 0; side < 2; ++side) {
-            const float w = g.snap(wing_level(env_of(fe, side)) * half);
-            const float t = g.snap(slot_h * (0.6f + 0.8f * unit(hit_of(fe, side))));
-            dl.set_color(k.r1 > 0.35f ? k.acc(kAccent) : kSlotPrimary, 0.95f);
-            if (w > 0.0f) dl.rect(side == 0 ? cx - w : cx, g.snap(B.cy() - 0.5f * t), w, t);
+            if (clip) dl.rect(B.x, g.snap(cy - 0.5f * lamp), lamp, lamp);
+            else dl.rect_stroke(B.x, g.snap(cy - 0.5f * lamp), lamp, lamp, hair);
+            txt(dl, f, g.snap(B.x + lamp + 3.0f * px), g.snap(cy - 0.5f * th), px, kSlotHudDim, 1.0f, side == 0 ? "L" : "R");
+            const float x0 = g.snap(B.x + lab), x1 = g.snap(B.right());
+            const float len = x1 - x0;
+            // the empty scale: a slot and 10 % ticks on the outer edge (above L, below R), long at 50 / 100 %
+            const float slot_h = g.snap(0.55f * B.h);
+            dl.set_color(kSlotGrid, 0.9f);
+            dl.rect(x0, g.snap(cy - 0.5f * slot_h), len, slot_h);
+            dl.set_color(kSlotInkDim, 0.75f);
+            for (int i = 0; i <= 10; ++i) {
+                const float tl = (i % 5 == 0 ? 0.32f : 0.16f) * B.h;
+                const float x = g.snap(x0 + len * static_cast<float>(i) / 10.0f) - (i == 10 ? hair : 0.0f);
+                if (side == 0) dl.line(x, B.y, x, B.y + tl, hair);
+                else dl.line(x, B.bottom() - tl, x, B.bottom(), hair);
+            }
+            if (possessed(k) > 0.01f) {
+                dl.set_color(k.acc(kAccentHot), possessed(k));
+                dl.rect(x0 - 2.0f * hair, B.y, 2.0f * hair, B.h);
+                dl.rect(x1 - 2.0f * hair, B.y, 2.0f * hair, B.h);
+            }
+            // envelope = bar length; a hit thickens it (geometry, not brightness)
+            const float w = g.snap(wing_level(env_of(fe, side)) * len);
+            const float t = g.snap(minf(B.h, slot_h * (0.6f + 0.8f * unit(hit_of(fe, side)))));
+            dl.set_color(k.r1 > 0.35f ? k.acc(side == 0 ? kAccent : kAccent2) : (side == 0 ? kSlotPrimary : kSlotSecondary), 0.95f);
+            if (w > 0.0f) dl.rect(x0, g.snap(cy - 0.5f * t), w, t);
             const float pk = peak_of(fe, f, side);
-            if (pk > 0.02f) {
-                const float pw = g.snap(wing_level(pk) * half);
+            if (pk > 0.02f) {   // held peak: a full-height tick
+                const float lw = maxf(hair, g.snap(u));
                 dl.set_color(k.r1 > 0.35f ? k.acc(kAccentHot) : kSlotInk, 0.9f);
-                dl.rect(side == 0 ? cx - pw - maxf(hair, g.snap(u)) : cx + pw, B.y, maxf(hair, g.snap(u)), B.h);
+                dl.rect(minf(g.snap(x0 + wing_level(pk) * len), x1 - lw), B.y, lw, B.h);
             }
         }
-        dl.set_color(kSlotInk, 0.8f);
-        dl.rect(cx, B.y, hair, B.h);
         (void)st;
         return;
     }
@@ -489,7 +495,7 @@ void strip(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look&
 // ---- footer: now playing, overview, track list ------------------------------------------------------
 
 struct ListGeo {
-    Rect cell[kListPage];
+    Rect cell[kListPage > stage::kPortraitMaxRows ? kListPage : stage::kPortraitMaxRows];
     int cells = 0;             // cells shown on this page
     int first = 0;             // item index of cell 0
     int page = 0, pages = 1;
@@ -507,13 +513,17 @@ ListGeo list_geo(const stage::Geo& g, const Data& d) {
     lg.page = d.page < 0 ? 0 : (d.page >= lg.pages ? lg.pages - 1 : d.page);
     // The + SUMMON cell is always on screen: the slot after the last track while the list fits one
     // page with room to spare, otherwise a box in the pager column under the page buttons.
-    lg.pager = n >= kListPage;
+    const int cap = g.lay.list_cols * g.lay.list_rows;   // cells on screen (portrait shows more than a page)
+    lg.pager = n >= cap;
     const float pager_w = lg.pager ? 66.0f * u : 0.0f;
     const float gx = 4.0f * u, gy = 4.0f * u;
     const float cw = (L.w - pager_w - static_cast<float>(g.lay.list_cols - 1) * gx) / static_cast<float>(g.lay.list_cols);
     const float ch = (L.h - static_cast<float>(g.lay.list_rows - 1) * gy) / static_cast<float>(g.lay.list_rows);
+    // The core pages in steps of kListPage. A taller portrait list shows the page and the rows after
+    // it, pulled back so the last screen is full.
     lg.first = lg.page * kListPage;
-    for (int j = 0; j < kListPage && lg.first + j < n; ++j) {
+    if (cap > kListPage && lg.first > n - cap) lg.first = n - cap > 0 ? n - cap : 0;
+    for (int j = 0; j < cap && lg.first + j < n; ++j) {
         const int col = j % g.lay.list_cols, row = j / g.lay.list_cols;
         lg.cell[j] = Rect{g.snap(L.x + static_cast<float>(col) * (cw + gx)), g.snap(L.y + static_cast<float>(row) * (ch + gy)),
                           g.snap(cw), g.snap(ch)};

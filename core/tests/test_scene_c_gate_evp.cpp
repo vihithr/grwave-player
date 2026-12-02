@@ -153,8 +153,8 @@ GW_TEST(gate_c_columns_merge_with_correlation) {
 }
 
 // EVP log: take 01 on the first play; the first kick is an EVP (nothing before it); steady kicks are not;
-// a hit after >= 1 s of quiet opens a take and is an EVP; a kick with 1.6 x the recent attack is an EVP;
-// a seek opens a take.
+// a hit after >= 1 s of quiet opens a take, and after >= 2 s without a kick it is an EVP (a return); a kick
+// that stands out of the recent kicks is an EVP; a seek opens a take.
 GW_TEST(evp_c_takes_and_marks) {
     DrawList dl(kDrawListCapacity, kStringCapacity);
     Rig rig;
@@ -186,6 +186,24 @@ GW_TEST(evp_c_takes_and_marks) {
     // no level meter pair, no play time
     GW_CHECK_MSG(std::strstr(rig.text, "PPM") == nullptr && std::strstr(rig.text, "TAPE TENSION") != nullptr, "%s",
                  rig.text);
+}
+
+// A compressed groove (every kick at the cap, the attack jittering 0.8 / 1.0) runs 40 s without a mark
+// after its first kick: only a return or a kick that stands out of the track's own range is an EVP.
+GW_TEST(evp_c_compressed_groove_marks_rarely) {
+    DrawList dl(kDrawListCapacity, kStringCapacity);
+    Rig rig;
+    std::memset(g_mem, 0, sizeof(g_mem));
+    kSceneEvpRecorder.reset(g_mem);
+    float t = 0.0f;
+    for (int i = 0; i < 60 * 40; ++i, t += 1.0f / 60.0f) {
+        const float ph = std::fmod(t, 0.47f);
+        const int k = static_cast<int>(t / 0.47f);
+        rig.ft.low_hit = std::exp(-ph / 0.06f);
+        rig.ft.kick_now = ph < 0.1f ? (k % 3 == 0 ? 1.0f : 0.8f) : 0.3f;
+        rig.frame(dl, kSceneEvpRecorder);
+    }
+    GW_CHECK_MSG(std::strstr(rig.text, "EVP 01") != nullptr, "%s", rig.text);
 }
 
 // Locked tempo: one take per 8-bar phrase.

@@ -15,9 +15,10 @@
 //   scope traces          the newest trace is printed onto the tape behind the head (amplitude = sample)
 //   TAKE counter          a take = one segment of the recording: the first play, every seek, every 8-bar
 //                         phrase once the tempo is locked (unlocked: the first hit after >= 1 s of quiet)
-//   EVP counter + flags   an EVP mark = a kick that stands out: the first hit after >= 1 s without one
-//                         (quiet-then-hit) or a kick whose attack (kick_now) is >= 1.6 x the recent kicks;
-//                         each mark plants a flag on the tape passing the head
+//   EVP counter + flags   an EVP mark = a kick that stands out: a return (the first kick after >= 2 bars
+//                         locked / 2 s unlocked without one) or a strong kick (it stands out of the recent
+//                         kicks and reaches the top of the track's own range) at most once per 4 bars
+//                         locked / 2 s unlocked; the mark turns that kick's notch on the tape into a flag
 //   crest, low_hold/floor tape tension = 0.55 (1 - crest) + 0.45 (low_hold - low_floor) x 3, plus the kick:
 //                         one gauge needle (length of the bar = tension, peak hold) and both tension arms
 //                         swing with it; the arm rollers lift the tape when taut and let it sag when slack
@@ -60,7 +61,14 @@ struct Mem {
     int last_phrase_bar;    // bar index of the last phrase boundary counted
     int in_break;           // unlocked: >= 1 s of quiet seen, the next hit opens a take
     float since_kick;       // s since the previous kick
-    float kick_avg;         // running attack of recent kicks (kick_now at fire)
+    float kick_avg;         // running peak of recent kicks
+    float kick_dev;         // running mean deviation of those peaks
+    float kick_hi;          // the track's own kick high-water (slow release)
+    float kick_pk;          // peak of the kick being judged
+    float kick_gap;         // s without a kick before the one being judged
+    float judge;            // s left to follow that kick's peak (0 = none pending)
+    float since_evp;        // s since the last EVP mark
+    int kicks;              // kicks judged since the reset
     // tape tension
     float tn;               // needle 0..1
     float tn_pk, tn_pk_age; // peak hold
@@ -73,11 +81,56 @@ void reset(void* mem) {
     m->prev_beat = -1;
     m->last_phrase_bar = -1;
     m->since_kick = 99.0f;
+    m->since_evp = 99.0f;
 }
 
-constexpr float kEvpGap = 1.0f;      // s without a kick before a hit counts as quiet-then-hit
-constexpr float kEvpAccent = 1.6f;   // attack ratio over the recent kicks for a strong transient
+constexpr float kEvpReturn = 2.0f;   // unlocked: s without a kick before a hit counts as a return
+constexpr float kEvpStand = 1.15f;   // a strong kick: peak over the running kick average ...
+constexpr float kEvpSpread = 1.0f;  // ... and >= 1 mean deviation above it ...
+constexpr float kEvpTop = 0.9f;      // ... and within the top of the track's own kick range
+constexpr float kEvpFollow = 0.12f;  // s a kick's peak is followed before it is judged
+constexpr float kEvpHiRelease = 30.0f;   // s for the high-water to fall back (a quiet section re-ranges)
+constexpr int kEvpWarm = 6;          // kicks seen before "strong" can be judged
 constexpr int kPhraseBars = 8;
+
+// Judges the followed kick. An EVP mark is a return (the first kick after >= 2 bars locked, >= 2 s
+// unlocked, without one) or a strong kick (its peak >= 1.15 x the running average of the real kicks,
+// >= one mean deviation above it and >= 90 % of the track's own high-water). A return may follow the
+// last mark after a bar (1.5 s unlocked), a strong kick only after 4 bars (2 s unlocked): a loud steady
+// groove gets one flag per phrase, not one per bar (a compressed master once planted ~0.5 / s).
+void judge_kick(Mem& m, const kit::Music& mu) {
+    m.judge = 0.0f;
+    const float bar_s = mu.locked && mu.bpm > 1.0f ? 240.0f / mu.bpm : 0.0f;
+    const bool back = m.kick_gap >= (bar_s > 0.0f ? 2.0f * bar_s : kEvpReturn);
+    const float p = m.kick_pk;
+    const bool strong = m.kicks >= kEvpWarm && p >= kEvpTop * m.kick_hi &&
+                        p >= maxf(kEvpStand * m.kick_avg, m.kick_avg + kEvpSpread * m.kick_dev);
+    // the average and spread follow the real kicks only: a weak re-fire between them (an off-beat
+    // bass) would pull the average down and make every real kick look strong
+    if (m.kicks == 0) m.kick_avg = p;
+    else if (p >= 0.5f * m.kick_hi) {
+        m.kick_dev = 0.9f * m.kick_dev + 0.1f * std::fabs(p - m.kick_avg);
+        m.kick_avg = 0.9f * m.kick_avg + 0.1f * p;
+    }
+    m.kick_hi = maxf(m.kick_hi, p);
+    ++m.kicks;
+    const float gap = back ? (bar_s > 0.0f ? bar_s : 1.5f) : (bar_s > 0.0f ? 4.0f * bar_s : 2.0f);
+    if (!(back || strong) || m.since_evp < gap) return;
+    ++m.evp;
+    m.since_evp = 0.0f;
+    // the kick's notch becomes a flag (it is at most a few tape points past the head by now)
+    if (m.pending_mark == 1) {
+        m.pending_mark = 2;
+        return;
+    }
+    for (int i = 0; i < 16; ++i) {
+        if (m.mark[i] == 1) {
+            m.mark[i] = 2;
+            return;
+        }
+    }
+    m.pending_mark = 2;
+}
 
 // Take and EVP bookkeeping for one frame (after the kick step). Frozen while not playing.
 void log_takes(Mem& m, const kit::Music& mu, const Features& ft) {
@@ -93,22 +146,27 @@ void log_takes(Mem& m, const kit::Music& mu, const Features& ft) {
     }
     if (!mu.locked && ft.quiet_s > 1.0f) m.in_break = 1;
     m.since_kick += mu.dt;
+    m.since_evp += mu.dt;
+    m.kick_hi -= m.kick_hi * minf(1.0f, mu.dt / kEvpHiRelease);
+    // kick strength: the low rise saturates on most real kicks, so the raw attack (its peak over the
+    // follow window) ranks the saturated ones
+    const float a = 0.5f * (mu.hit + unit(ft.kick_now));
+    if (m.judge > 0.0f && !m.kk.fired) {
+        m.kick_pk = maxf(m.kick_pk, a);
+        m.judge -= mu.dt;
+        if (m.judge <= 0.0f || !m.kk.latched) judge_kick(m, mu);
+    }
     if (m.kk.fired) {
+        if (m.judge > 0.0f) judge_kick(m, mu);   // the previous kick is judged on what was seen
         if (m.in_break) {
             m.in_break = 0;
             ++m.take;
         }
-        const float a = maxf(0.0f, ft.kick_now);
-        const bool quiet_then_hit = m.since_kick >= kEvpGap;
-        const bool accent = a > 0.0f && m.kick_avg > 0.0f && a >= kEvpAccent * m.kick_avg;
-        if (a > 0.0f) m.kick_avg = m.kick_avg > 0.0f ? 0.9f * m.kick_avg + 0.1f * a : a;
+        m.kick_gap = m.since_kick;
         m.since_kick = 0.0f;
-        if (quiet_then_hit || accent) {
-            ++m.evp;
-            m.pending_mark = 2;
-        } else if (m.pending_mark == 0) {
-            m.pending_mark = 1;
-        }
+        m.kick_pk = a;
+        m.judge = kEvpFollow;
+        if (m.pending_mark == 0) m.pending_mark = 1;
     }
 }
 

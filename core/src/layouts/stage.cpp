@@ -90,36 +90,46 @@ FaceRects portrait_rects(float h_avail) {
     FaceRects r;
     r.portrait = true;
     r.w = 480.0f;
-    const float base = 686.0f;   // stacked face with a 464 x 261 window and 16-unit list rows
-    float extra = h_avail > base ? h_avail - base : 0.0f;
-    // The window grows a little (scenes are composed for a wide window), then the list rows; the rest
-    // is letterbox (the stage is centred).
-    const float win_extra = minf(extra, 40.0f);
-    extra -= win_extra;
-    const float row_extra = minf(extra / 6.0f, 10.0f);
-    const float cell = 16.0f + row_extra;
-    float y = 0.0f;
-    r.header = Rect{0.0f, 0.0f, 480.0f, 24.0f};
-    r.rail_top = Rect{8.0f, 24.0f, 464.0f, 6.0f};
-    r.tab = Rect{8.0f, 32.0f, 464.0f, 13.0f};
-    r.window = Rect{8.0f, 45.0f, 464.0f, 261.0f + win_extra};
-    y = r.window.bottom() + 4.0f;
-    r.wing_l = Rect{8.0f, y, 464.0f, 14.0f};   // one bar: L grows left from the centre, R grows right
-    r.wing_r = r.wing_l;
+    // Base stack (721 units): two-row header, a 464 x 261 window, the L and R bars, a 90-unit
+    // spectrum strip, now playing + overview, six 16-unit list rows, the telemetry bay. A phone held
+    // upright has ~1040 units: the spare height goes to the window (up to +100: scenes are composed
+    // for a wide window), the spectrum (up to +40), taller list rows (up to 24 units) and then more
+    // rows (up to kPortraitMaxRows). Anything left is letterbox (the stage is centred).
+    constexpr float kGap = 4.0f, kCell0 = 16.0f;
+    constexpr float kBase = 721.0f;
+    float extra = h_avail > kBase ? h_avail - kBase : 0.0f;
+    const float win_extra = minf(0.4f * extra, 100.0f);
+    const float strip_extra = minf(0.15f * extra, 40.0f);
+    extra -= win_extra + strip_extra;
+    int rows = 6;
+    const float cell = kCell0 + minf(extra / 6.0f, 8.0f);
+    extra -= 6.0f * (cell - kCell0);
+    while (rows < kPortraitMaxRows && extra >= cell + kGap) {
+        ++rows;
+        extra -= cell + kGap;
+    }
+    r.header = Rect{0.0f, 0.0f, 480.0f, 38.0f};   // row 1: mark, transport, state, tempo; row 2: archetype
+    r.rail_top = Rect{8.0f, 38.0f, 464.0f, 6.0f};
+    r.tab = Rect{8.0f, 46.0f, 464.0f, 13.0f};
+    r.window = Rect{8.0f, 59.0f, 464.0f, 261.0f + win_extra};
+    float y = r.window.bottom() + 5.0f;
+    r.wing_l = Rect{8.0f, y, 464.0f, 14.0f};   // two stacked horizontal level bars, L above R
+    r.wing_r = Rect{8.0f, y + 17.0f, 464.0f, 14.0f};
     r.wing_label_h = 0.0f;
-    y += 18.0f;
-    r.strip = Rect{8.0f, y, 464.0f, 90.0f};
-    r.plot = Rect{12.0f, y + 3.0f, 456.0f, 62.0f};
-    y += 92.0f;
+    y += 35.0f;
+    const float sh = 90.0f + strip_extra;
+    r.strip = Rect{8.0f, y, 464.0f, sh};
+    r.plot = Rect{12.0f, y + 3.0f, 456.0f, sh - 28.0f};
+    y += sh + 2.0f;
     r.rail_bottom = Rect{8.0f, y, 464.0f, 5.0f};
     y += 6.0f;
     r.now_y = y + 4.0f;
     r.overview = Rect{8.0f, y + 18.0f, 464.0f, 24.0f};
-    r.bay = Rect{8.0f, y + 48.0f, 464.0f, 83.0f};
-    r.list = Rect{8.0f, y + 136.0f, 464.0f, 6.0f * cell + 5.0f * 4.0f};
+    r.list = Rect{8.0f, y + 50.0f, 464.0f, static_cast<float>(rows) * cell + static_cast<float>(rows - 1) * kGap};
     r.list_cols = 1;
-    r.list_rows = 6;
-    r.h = r.list.bottom() + 8.0f;
+    r.list_rows = rows;
+    r.bay = Rect{8.0f, r.list.bottom() + 8.0f, 464.0f, 83.0f};
+    r.h = r.bay.bottom() + 6.0f;
     r.footer = Rect{0.0f, y, 480.0f, r.h - y};
     return r;
 }

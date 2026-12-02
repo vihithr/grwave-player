@@ -18,8 +18,8 @@ constexpr float kW = 960.0f;
 constexpr float kH = 540.0f;
 
 // The face's rectangles in stage units. Landscape is the 960 x 540 face; a narrow portrait viewport
-// (a phone held upright) gets a 480-unit-wide stacked face instead (header, window, L/R bar, spectrum,
-// overview, telemetry bay, one-column track list), so the type is about twice as large.
+// (a phone held upright) gets a 480-unit-wide stacked face instead (two-row header, window, L and R
+// bars, spectrum, overview, one-column track list, telemetry bay), so the type is about twice as large.
 struct FaceRects {
     float w = kW, h = kH;   // logical stage size
     Rect header{0.0f, 0.0f, 960.0f, 24.0f};
@@ -37,11 +37,12 @@ struct FaceRects {
     Rect overview{12.0f, 468.0f, 688.0f, 24.0f};
     Rect list{12.0f, 497.0f, 688.0f, 37.0f};
     Rect bay{712.0f, 453.0f, 238.0f, 83.0f};
-    int list_cols = 3, list_rows = 2;   // cols * rows is always face::kListPage
-    bool portrait = false;              // wings are one horizontal L/R bar (wing_l = the bar, wing_r unused)
+    int list_cols = 3, list_rows = 2;   // landscape: cols * rows = face::kListPage; portrait: 1 x 6..14
+    bool portrait = false;              // wings are two horizontal level bars (wing_l above wing_r)
 };
 
 constexpr FaceRects kLandscape{};
+constexpr int kPortraitMaxRows = 14;   // most track rows the portrait list shows at once
 
 // Stacked portrait face for a logical height h_avail (>= 760): the window takes the spare height.
 FaceRects portrait_rects(float h_avail);
