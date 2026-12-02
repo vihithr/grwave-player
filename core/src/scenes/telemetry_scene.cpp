@@ -1,13 +1,15 @@
 // S-01 TELEMETRY: the instrument bench inside the stage window (Phase 2c). The face already carries the
-// spectrum strip, the L/R wings, the title and the play time, so the bench keeps only the instruments the
-// face does not have: an X/Y phase square, the two-channel scope and the L/R dials.
+// spectrum strip, the L/R wings (level), an instantaneous COR bar, the title and the play time, so the bench
+// keeps only instruments the face does not have: an X/Y phase square, the two-channel scope, a PUNCH (crest)
+// gauge and a PHASE correlation meter with its last 4 s.
 // The X/Y square is absorbed from the author's prior CROSS layout (45-degree Lissajous: mono = a vertical
 // line, wide stereo = an open figure, auto gain xy_gain 120 ms up / 1.6 s down); here it wears the
 // archetype emblem as a watermark and its corner brackets kick outward on the low hit.
 // Feature -> visual: scope -> traces (amplitude = sample); L/R scope samples -> X/Y figure (x = (L-R) *
-// 0.92, y = (L+R) * 0.72, times xy_gain, labelled); rms / peak -> dial angle; low_hit -> X/Y brackets
-// jump out and the scope zero line steps 1 -> 3 px; low_hold -> the scope division ruler grows (held
-// tension); clip_l / clip_r -> clip lamps by the dials; corr -> CORR readout.
+// 0.92, y = (L+R) * 0.72, times xy_gain, labelled); crest -> PUNCH needle angle (compressed left, dynamic
+// right) with a 1.6 s peak-hold tick; corr -> PHASE needle position (-1..+1) and a 4 s strip of past
+// positions filled toward MONO (the fill widens as the mix opens); low_hit -> X/Y brackets jump out and
+// the scope zero line steps 1 -> 3 px; low_hold -> the scope division ruler grows (held tension).
 // Adapted from the author's prior MIT project (see README Provenance).
 #include <cmath>
 
@@ -28,11 +30,22 @@ namespace {
 
 using kit::Line;
 
+constexpr int kCorHist = 120;        // phase-correlation history samples
+constexpr float kCorRate = 30.0f;    // samples per second: 120 samples = the last 4 s
+constexpr float kCrestHold = 1.6f;   // s the PUNCH peak tick holds before it falls
+constexpr float kCrestFall = 0.25f;  // per second
+
 struct Mem {
     ElasticClock clock;   // motion clock (lamp breath, form sway): frozen while not playing
     int prev_beat;
-    float kick;           // kick pulse this frame (kit::Kick value): brackets, figure, zero lines, dials
+    float kick;           // kick pulse this frame (kit::Kick value): brackets, figure, zero lines
     kit::Kick kk;         // discrete kick event from low_hit
+    // PUNCH gauge peak-hold tick (crest)
+    float crest_pk, crest_pk_t;
+    // phase-correlation history ring (newest at head - 1)
+    float cor[kCorHist];
+    int cor_head, cor_count;
+    float cor_acc;
 };
 static_assert(sizeof(Mem) <= kSceneMemBytes, "telemetry state exceeds scene memory");
 
@@ -40,6 +53,34 @@ void reset(void* mem) {
     Mem* m = static_cast<Mem*>(mem);
     *m = Mem{};
     m->prev_beat = -1;
+}
+
+// Histories advance only while playing (dt 0 freezes them), a seek clears them.
+void advance(Mem& m, const Features& ft, const kit::Music& mu) {
+    if (mu.jumped) {
+        m.crest_pk = m.crest_pk_t = 0.0f;
+        m.cor_head = m.cor_count = 0;
+        m.cor_acc = 0.0f;
+    }
+    const float dt = mu.dt;
+    if (!(dt > 0.0f)) return;
+    const float cr = unit(ft.crest);
+    m.crest_pk_t += dt;
+    if (cr >= m.crest_pk) {
+        m.crest_pk = cr;
+        m.crest_pk_t = 0.0f;
+    } else if (m.crest_pk_t > kCrestHold) {
+        m.crest_pk = maxf(cr, m.crest_pk - kCrestFall * dt);
+    }
+    m.cor_acc += dt;
+    int guard = 0;
+    while (m.cor_acc >= 1.0f / kCorRate && guard++ < 8) {
+        m.cor_acc -= 1.0f / kCorRate;
+        m.cor[m.cor_head] = clampf(ft.corr, -1.0f, 1.0f);
+        m.cor_head = (m.cor_head + 1) % kCorHist;
+        if (m.cor_count < kCorHist) ++m.cor_count;
+    }
+    if (m.cor_acc > 1.0f / kCorRate) m.cor_acc = 0.0f;
 }
 
 struct Ctx {
@@ -64,8 +105,8 @@ struct Ctx {
 };
 
 struct Layout {
-    Rect xy, scope, dial[2];
-    bool dials;
+    Rect xy, scope, punch, phase;
+    bool side;   // the PUNCH / PHASE column fits
 };
 
 Layout layout(const Rect b, float u, float px) {
@@ -74,17 +115,18 @@ Layout layout(const Rect b, float u, float px) {
     const float lab = 7.0f * px + 5.0f * u;
     const float gap = 14.0f * u;
     const Rect in{b.x + pad, b.y + pad + lab, b.w - 2.0f * pad, b.h - 2.0f * pad - lab - 7.0f * px - 6.0f * u};
-    const float side = minf(in.h, in.w * 0.36f);
+    const float side = minf(in.h, in.w * 0.34f);
     L.xy = Rect{in.x, in.y + 0.5f * (in.h - side), side, side};
-    const float dside = minf((in.h - gap) * 0.5f, in.w * 0.17f);
-    L.dials = dside > 40.0f * u;
+    const float cw = minf(in.w * 0.21f, 170.0f * u);
+    L.side = cw > 90.0f * u && in.h > 150.0f * u;
     float right = in.right();
-    if (L.dials) {
-        const float dx = in.right() - dside;
-        const float dy = in.y + 0.5f * (in.h - 2.0f * dside - gap);
-        L.dial[0] = Rect{dx, dy, dside, dside};
-        L.dial[1] = Rect{dx, dy + dside + gap, dside, dside};
-        right = dx - gap;
+    if (L.side) {
+        const float cx = in.right() - cw;
+        const float ph = minf(cw * 0.66f, (in.h - lab - 6.0f * u) * 0.45f);
+        L.punch = Rect{cx, in.y, cw, ph};
+        const float py = in.y + ph + lab + 6.0f * u;
+        L.phase = Rect{cx, py, cw, in.bottom() - py};
+        right = cx - gap;
     }
     const float sx = L.xy.right() + gap;
     L.scope = Rect{sx, in.y, maxf(0.0f, right - sx), in.h};
@@ -183,14 +225,125 @@ void xy_square(const Ctx& x, const forms::Look& k, Rect sq, const ScopeTraces* t
     for (int cn : {shapes::kTL, shapes::kTR, shapes::kBR, shapes::kBL}) shapes::bracket(dl, br, cn, 10.0f * u, bw);
 }
 
-void clip_lamp(const Ctx& x, const forms::Look& k, float lx, float ly, bool on) {
-    const float s = x.snap(4.0f * x.u);
-    k.color(x.dl, kSlotInkDim, 0.8f);
-    x.dl.rect_stroke(lx, ly, s, s, x.hair);
-    if (on) {
-        k.color(x.dl, k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotWarn, 1.0f);
-        x.dl.rect(lx + x.hair, ly + x.hair, s - 2.0f * x.hair, s - 2.0f * x.hair);
+// PUNCH gauge: a needle on a 120-degree scale, needle = crest (0 = squashed / compressed, 1 = dynamic),
+// tick = the crest peak held 1.6 s. The squash zone (crest < 0.15) is marked on the scale.
+void punch_gauge(const Ctx& x, const forms::Look& k, Rect R, float crest, float pk) {
+    DrawList& dl = x.dl;
+    const float u = x.u, hair = x.hair, px = x.px;
+    k.color(dl, kSlotScreen, 1.0f);
+    dl.rect(R.x, R.y, R.w, R.h);
+    k.color(dl, kSlotInkDim, 0.5f);
+    dl.rect_stroke(x.snap(R.x), x.snap(R.y), x.snap(R.w), x.snap(R.h), hair);
+    const float ry = R.bottom() - 7.0f * px - 4.0f * u;
+    const float cx = x.snap(R.cx()), cy = x.snap(ry - 5.0f * u);
+    const float r = maxf(10.0f * u, minf((0.5f * R.w - 8.0f * u) / 0.866f, cy - R.y - 10.0f * u));
+    const float a0 = 7.0f * kPi / 6.0f, sweep = 2.0f * kPi / 3.0f;
+    auto ang = [&](float v) { return a0 + sweep * unit(v); };
+    auto radial = [&](float a, float r0, float r1, float lw) {
+        const float c = std::cos(a), s = std::sin(a);
+        dl.line(cx + c * r0, cy + s * r0, cx + c * r1, cy + s * r1, lw);
+    };
+    // scale: arc, ticks every 0.05 (long every 0.25), squash zone
+    k.color(dl, kSlotInkDim, 0.75f);
+    dl.arc(cx, cy, r, a0, a0 + sweep, hair);
+    for (int i = 0; i <= 20; ++i) radial(ang(static_cast<float>(i) / 20.0f), r, r + (i % 5 == 0 ? 6.0f : 3.0f) * u, hair);
+    k.color(dl, k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotWarn, 0.55f);
+    dl.arc(cx, cy, r - 2.5f * u, a0, ang(0.15f), maxf(hair, x.snap(3.0f * u)));
+    // end labels at the pivot's height: the needle never sweeps below 30 degrees above horizontal
+    const float ly = cy - 7.0f * px - 1.0f * u;
+    x.text(R.x + 5.0f * u, ly, kSlotHudDim, 1.0f, "COMP");
+    x.text(R.right() - 5.0f * u, ly, kSlotHudDim, 1.0f, "DYN", kAlignRight);
+    // peak-hold tick across the scale
+    if (pk > 0.005f) {
+        k.color(dl, kSlotInk, 0.9f);
+        radial(ang(pk), r - 9.0f * u, r + 4.0f * u, maxf(2.0f * hair, x.snap(1.5f * u)));
     }
+    // needle with a counterweight tail, hub
+    const int nslot = k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotPrimary;
+    dl.set_glow(0.2f * k.r2 + 0.6f * k.surge);
+    k.color(dl, nslot, 0.95f);
+    radial(ang(crest), 0.0f, r - 3.0f * u, maxf(hair, x.snap(1.5f * u)));
+    dl.set_glow(0.0f);
+    radial(ang(crest) + kPi, 0.0f, 8.0f * u, maxf(hair, x.snap(3.0f * u)));
+    k.color(dl, kSlotInkDim, 0.9f);
+    dl.arc(cx, cy, 4.0f * u, 0.0f, kTau, hair);
+    k.color(dl, kSlotInk, 1.0f);
+    dl.rect(cx - 1.5f * u, cy - 1.5f * u, 3.0f * u, 3.0f * u);
+    Line t;
+    t.t.append("PEAK/LEVEL ");
+    t.t.append_uint(static_cast<unsigned>(unit(crest) * 99.0f + 0.5f), 2);
+    x.text(cx, ry, kSlotHud, 1.0f, t.str(), kAlignCenter);
+}
+
+// PHASE meter: a linear correlation scale -1 (out of phase) .. +1 (mono) with a needle, and under it the
+// last 4 s of correlation running down the strip (newest at the top), filled toward MONO: the fill
+// widens when the mix opens and shrinks to the +1 edge when it closes.
+void phase_meter(const Ctx& x, const forms::Look& k, Rect R, const Mem& m, float corr) {
+    DrawList& dl = x.dl;
+    const float u = x.u, hair = x.hair, px = x.px;
+    k.color(dl, kSlotScreen, 1.0f);
+    dl.rect(R.x, R.y, R.w, R.h);
+    k.color(dl, kSlotInkDim, 0.5f);
+    dl.rect_stroke(x.snap(R.x), x.snap(R.y), x.snap(R.w), x.snap(R.h), hair);
+    const float xl = R.x + 6.0f * u, xr = R.right() - 6.0f * u;
+    auto X = [&](float c) { return xl + 0.5f * (clampf(c, -1.0f, 1.0f) + 1.0f) * (xr - xl); };
+    const float ty = R.y + 3.0f * u;
+    x.text(xl, ty, kSlotHudDim, 1.0f, "-1");
+    x.text(X(0.0f), ty, kSlotHudDim, 1.0f, "0", kAlignCenter);
+    x.text(xr, ty, kSlotHudDim, 1.0f, "+1", kAlignRight);
+    const float sy = x.snap(ty + 7.0f * px + 3.0f * u);
+    k.color(dl, kSlotInkDim, 0.75f);
+    dl.line(xl, sy, xr, sy, hair);
+    for (int i = 0; i <= 8; ++i) {
+        const float gx = x.snap(X(-1.0f + 0.25f * static_cast<float>(i)));
+        dl.line(gx, sy, gx, sy + (i % 4 == 0 ? 6.0f : 3.0f) * u, hair);
+    }
+    const Rect H{xl, sy + 12.0f * u, xr - xl, R.bottom() - 7.0f * px - 7.0f * u - (sy + 12.0f * u)};
+    if (H.h > 8.0f * u) {
+        // out-of-phase half, centre and quarter rules, one tick per second down the left edge
+        k.color(dl, kSlotWarn, 0.08f);
+        dl.rect(H.x, H.y, X(0.0f) - H.x, H.h);
+        k.color(dl, kSlotGrid, 1.0f);
+        for (float c : {-0.5f, 0.5f}) dl.line(x.snap(X(c)), H.y, x.snap(X(c)), H.bottom(), hair);
+        k.color(dl, kSlotInkDim, 0.45f);
+        dl.line(x.snap(X(0.0f)), sy, x.snap(X(0.0f)), H.bottom(), hair);
+        dl.rect_stroke(x.snap(H.x), x.snap(H.y), x.snap(H.w), x.snap(H.h), hair);
+        const float span_s = static_cast<float>(kCorHist - 1) / kCorRate;
+        for (int s = 1; s <= 3; ++s) {
+            const float gy = x.snap(H.y + H.h * static_cast<float>(s) / span_s);
+            dl.line(H.x, gy, H.x + 4.0f * u, gy, hair);
+        }
+        if (m.cor_count > 1) {
+            float xy[2 * (kCorHist + 2)];
+            int n = 0;
+            for (int i = 0; i < m.cor_count; ++i) {
+                const int idx = (m.cor_head - 1 - i + kCorHist) % kCorHist;
+                xy[2 * n] = X(m.cor[idx]);
+                xy[2 * n + 1] = H.y + H.h * static_cast<float>(i) / static_cast<float>(kCorHist - 1);
+                ++n;
+            }
+            const float yl = xy[2 * n - 1];
+            const int slot = k.r2 > 0.5f ? k.acc(kAccent) : kSlotPrimary;
+            k.color(dl, slot, 0.16f + 0.08f * k.r2);
+            xy[2 * n] = X(1.0f), xy[2 * n + 1] = yl;
+            xy[2 * n + 2] = X(1.0f), xy[2 * n + 3] = H.y;
+            dl.polygon(n + 2, xy);
+            k.color(dl, slot, 0.9f);
+            dl.polyline(maxf(hair, x.snap(1.0f * u)), n, xy);
+        }
+        x.text(H.x + 6.0f * u, H.bottom() + 3.0f * u, kSlotHudDim, 1.0f, "OUT");
+        x.text(H.right(), H.bottom() + 3.0f * u, kSlotHudDim, 1.0f, "MONO", kAlignRight);
+    }
+    // needle: a bar across the scale and a pointer into the strip
+    const float nx = x.snap(X(corr));
+    const int nslot = k.r1 > 0.01f ? k.acc(kAccentHot) : (corr < 0.0f ? kSlotWarn : kSlotPrimary);
+    dl.set_glow(0.2f * k.r2 + 0.6f * k.surge);
+    k.color(dl, nslot, 0.95f);
+    const float nw = maxf(hair, x.snap(2.0f * u));
+    dl.rect(nx - 0.5f * nw, sy - 4.0f * u, nw, 10.0f * u);
+    const float tri[6] = {nx - 3.5f * u, sy + 6.0f * u, nx + 3.5f * u, sy + 6.0f * u, nx, sy + 11.0f * u};
+    dl.polygon(3, tri);
+    dl.set_glow(0.0f);
 }
 
 void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
@@ -206,6 +359,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     const kit::Music mu = kit::read(f, c.dt, &m.prev_beat);
     m.clock.step(mu.dt, mu.playing, 1.0f, 0.6f, mu.hold, 1.2f, mu.hit);
     m.kick = (c.look.reduced ? 0.5f : 1.0f) * m.kk.step(mu);
+    advance(m, ft, mu);
     forms::Look k = c.look;
     k.time = m.clock.t;   // shared forms sway on the scene clock: frozen on pause
     const Ctx x{dl, f, c, u, hair, px};
@@ -257,16 +411,14 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         x.text(pl.x + 3.0f * u, pl.y + pl.h * 0.5f + 3.0f * u, kSlotSecondary, 1.0f, "CH2");
     }
 
-    // ---- L/R dials with clip latches
-    if (L.dials) {
-        for (int ch = 0; ch < 2; ++ch) {
-            // the dials flinch on a kick: they shrink 6 units into their cell and spring back to rest
-            const float in = 6.0f * u * minf(1.0f, m.kick);
-            const Rect d{L.dial[ch].x + in, L.dial[ch].y + in, L.dial[ch].w - 2.0f * in, L.dial[ch].h - 2.0f * in};
-            forms::dial(dl, k, d, f.levels[ch], f.levels[2 + ch], ch, f.level_db_floor);
-            clip_lamp(x, k, d.right() - 4.0f * u, d.y, ch == 0 ? ft.clip_l : ft.clip_r);
-        }
-        x.text(L.dial[0].right(), L.dial[0].y - lab, kSlotHudDim, 1.0f, "LEVEL", kAlignRight);
+    // ---- PUNCH (crest) gauge and PHASE (correlation) meter with its 4 s history
+    if (L.side) {
+        punch_gauge(x, k, L.punch, unit(ft.crest), m.crest_pk);
+        x.text(L.punch.x, L.punch.y - lab, kSlotHudDim, 1.0f, "PUNCH");
+        x.text(L.punch.right(), L.punch.y - lab, kSlotHudDim, 1.0f, "CREST", kAlignRight);
+        phase_meter(x, k, L.phase, m, ft.corr);
+        x.text(L.phase.x, L.phase.y - lab, kSlotHudDim, 1.0f, "PHASE");
+        x.text(L.phase.right(), L.phase.y - lab, kSlotHudDim, 1.0f, "4 S", kAlignRight);
     }
 
     // ---- readout row
@@ -283,8 +435,6 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         Line r;
         r.t.append("BRIGHT ");
         r.t.append_uint(static_cast<unsigned>(unit(ft.centroid) * 99.0f + 0.5f), 2);
-        r.t.append("  PUNCH ");
-        r.t.append_uint(static_cast<unsigned>(unit(ft.crest) * 99.0f + 0.5f), 2);
         x.text(b.right() - 10.0f * u, ry, kSlotHudDim, 1.0f, r.str(), kAlignRight);
     }
 

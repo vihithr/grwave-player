@@ -180,9 +180,10 @@ GW_TEST(candle_gate_readouts_name_their_variables) {
 
 // Data never lies: rendering band b at 0.25 and at 0.75 (everything else equal, dt = 0) must change
 // exactly one length-carrying record, and that length must scale by exactly 3 from the same base.
+// (GATE no longer draws the spectrum the face already shows: see test_scene_c_gate_evp.cpp.)
 GW_TEST(candle_flame_and_gate_bar_length_equals_band_value) {
     DrawList a(kDrawListCapacity, kStringCapacity), b(kDrawListCapacity, kStringCapacity);
-    for (int si = 0; si < 2; ++si) {
+    for (int si = 0; si < 1; ++si) {
         for (int band : {0, 7, 30}) {
             Rig rig(Rect{80.0f, 90.0f, 1120.0f, 540.0f}, 1.3333f);
             rig.state(0, 1);

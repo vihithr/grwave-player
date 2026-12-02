@@ -1,4 +1,4 @@
-// Phase 2c polish tests: S-11 CROSSING fills the window (the nearest gate spans most of its height, the
+// Phase 2c polish tests: S-09 CROSSING fills the window (the nearest gate spans most of its height, the
 // live trace rides it), and a kick is a geometric event in the thin-line scenes (EMF SWEEP, EVP RECORDER,
 // SPECTRAL RECORD, POLYGRAPH, PROCESSION, CROSSING): shapes move or change width, not only colour.
 #include <cmath>

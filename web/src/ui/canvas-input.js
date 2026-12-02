@@ -6,12 +6,21 @@
 //   track -> play that track (a click on the track already loaded toggles play / pause)
 //   seek  -> seek to t * duration (never resets the core: it detects the jump itself)
 //   page  -> core.pageBy(delta) when the core has it (delta = hit.index, +1 / -1)
+//   add   -> onAdd(): the + SUMMON cell opens the host's file picker
 // A core without hitTest (older WASM, offline mock) leaves the canvas inert.
 
 export const HIT_NONE = Object.freeze({ kind: 'none', index: -1, t: 0 });
 
+/** Enter on the face: plays the cue when one is set, else the current track (resumes it when loaded). */
+export function playSelected(player) {
+  const cue = player.cue;
+  if (cue >= 0 && cue < player.items.length && cue !== player.index) { player.playIndex(cue); return; }
+  if (player.engine.buffer && !player.loading) player.play();
+  else player.playIndex(player.index);
+}
+
 /** Map one hit-test answer onto the player. Returns the kind that was acted on, or 'none'. */
-export function dispatchHit(hit, player, core) {
+export function dispatchHit(hit, player, core, onAdd = null) {
   if (!hit) return 'none';
   switch (hit.kind) {
     case 'track': {
@@ -33,6 +42,11 @@ export function dispatchHit(hit, player, core) {
       core.pageBy(hit.index < 0 ? -1 : 1);
       return 'page';
     }
+    case 'add': {
+      if (typeof onAdd !== 'function') return 'none';
+      onAdd();   // opens the file picker: must stay inside the click handler (user activation)
+      return 'add';
+    }
     default:
       return 'none';
   }
@@ -44,10 +58,11 @@ export class CanvasInput {
    * @param {object} core
    * @param {import('../player.js').Player} player
    */
-  constructor(canvas, core, player) {
+  constructor(canvas, core, player, { onAdd = null } = {}) {
     this.canvas = canvas;
     this.core = core;
     this.player = player;
+    this.onAdd = onAdd;
     this._hover = null;      // last pointer position awaiting a hover test, or null
     this._cursor = '';
 
@@ -72,14 +87,14 @@ export class CanvasInput {
   _onClick(e) {
     if (!this._canHit()) return;
     const { x, y } = this._local(e);
-    dispatchHit(this.core.hitTest(x, y), this.player, this.core);
+    dispatchHit(this.core.hitTest(x, y), this.player, this.core, this.onAdd);
   }
 
-  /** Enter plays the track the canvas has current; there is no separate canvas selection yet. */
+  /** Enter plays the cue (a track imported while another played), else the current track. */
   _onKey(e) {
     if (e.key !== 'Enter' || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
     e.preventDefault();
-    this.player.playIndex(this.player.index);
+    playSelected(this.player);
   }
 
   /** Once per frame: at most one hit test, only when the pointer moved. */

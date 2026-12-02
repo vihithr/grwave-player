@@ -10,6 +10,7 @@ export class Player {
     this.core = core;
     this.playlist = playlist;
     this.index = 0;
+    this.cue = -1;           // imported track selected while another one plays (Enter plays it)
     this.loading = false;
     this._token = 0;
     this._listeners = new Set();
@@ -184,6 +185,7 @@ export class Player {
       this.notify(String(e.message || e), 'error');
       return;
     }
+    this.cue = -1;
     this.engine.unload();
     this.core.reset();
     this.index = i;
@@ -218,6 +220,8 @@ export class Player {
       this.core.reset();
     }
     this.playlist.remove(i);
+    if (i === this.cue) this.cue = -1;
+    else if (i < this.cue) this.cue--;
     if (i < this.index) this.index--;
     if (this.index >= this.items.length) this.index = Math.max(0, this.items.length - 1);
     this._emit();
@@ -233,6 +237,7 @@ export class Player {
       this.index = 0;
     }
     this.playlist.clear();
+    this.cue = -1;
     this._emit();
   }
 
@@ -241,12 +246,34 @@ export class Player {
     this._emit();
   }
 
+  /**
+   * Import files. Once the first new track has decoded it is selected: when nothing was playing it
+   * plays; when a track is playing or paused, that one keeps going and the canvas list pages to the
+   * new track instead (it becomes the cue that Enter on the face plays).
+   */
   addFiles(files) {
     const list = Array.from(files || []);
     if (!list.length) return Promise.resolve(0);
+    const start = this.items.length;
+    const busy = this.loading || this.engine.state === STATE.PLAYING || this.engine.state === STATE.PAUSED;
+    let selected = false;
+    let first = start;
+    const select = () => {
+      if (selected) return;
+      while (this.items[first] && this.items[first].status !== 'decoding' && !this._playable(this.items[first])) first++;
+      const item = this.items[first];
+      if (!item || item.status === 'decoding') return;
+      selected = true;
+      if (!busy && !this.loading && this.engine.state !== STATE.PLAYING) {
+        this.playIndex(first);
+        return;
+      }
+      this.cue = first;
+      if (typeof this.core.showItem === 'function') this.core.showItem(first);
+    };
     return this.playlist.addFiles(list, {
       onError: (msg) => this.notify(msg, 'error'),
-      onChange: () => this._emit(),
+      onChange: () => { this._emit(); select(); },
     });
   }
 

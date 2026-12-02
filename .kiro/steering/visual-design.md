@@ -21,8 +21,14 @@ The concept maps the contest name onto three mechanisms:
 
 Code reuse of the owner's own prior MIT project is now allowed with disclosure; see
 `compliance.md`. The "do not read its source / do not clone it" lines elsewhere in this file and
-in Phase 2b briefs are superseded. The ban on rebuilding its compositions one-to-one stays:
-inherit what works, redesign what does not.
+in Phase 2b briefs are superseded.
+
+**Owner's rule (Phase 2c final wave): heuristic, not clone.** Inherit with disclosure, redesign
+rather than clone. A prior painter or composition may be the starting point of a scene when
+the file carries the provenance header and the README lists it, but the scene must be
+redesigned around a measure the player face does not already show. Scenes that only restated
+the face or copied a prior composition one-to-one were cut (HEX DUMP, LISSAJOUS, WEAVE,
+DESCENT, CONTACTS). The ten scenes that stay are listed in §8.
 
 ## 0a. Player first (overrides §0 where they conflict)
 
@@ -58,9 +64,10 @@ whole performance happens on it. Page chrome is kept to the minimum the browser 
   every scene the same way, so the body can change completely.
 - **Flat by default.** Flat fills and 1 px strokes, one or two colors per scene. Glow is a
   state effect: none in DORMANT, a little in MANIFEST, full only in POSSESSED.
-- **Our own compositions.** Scenes are new metaphors. Do not rebuild compositions from earlier
-  projects (rotating helix, wireframe polyhedron, warp terrain grid, moiré rings, relay matrix,
-  shutter bars, radial ring with a central X-Y trace, flat spectrogram waterfall, reel tape deck).
+- **Heuristic, not clone.** Inherit with disclosure, redesign rather than clone (see "Reuse of
+  prior work"). An inherited composition is re-costumed and re-mapped so it answers a measure
+  the face does not show; it is never a one-to-one copy, and never a second copy of the face's
+  spectrum, wings, PLAY TIME or COR bar.
 - **Every scene has its own style.** A scene is a complete composition with its own visual
   idea, driven by named audio features (see §8). Scenes share the stage frame, HUD grammar,
   archetype data and activation, never each other's look.
@@ -199,7 +206,7 @@ transition. Archetype color strength ramps in with `reveal`; `DORMANT` uses base
 Base palette "LAB": bg `#050608`, screen `#020304`, grid `#141a22`, ink `#dbe4ee`,
 ink_dim `#5b6675`, data `#8fe8ff`, warn `#ff3b4a`.
 
-## 8. Scenes (roadmap: 15 full-stage compositions)
+## 8. Scenes (ten compositions in the stage window)
 
 A scene turns **measured audio features** into one full-stage picture with its own style.
 The core computes features once per frame and every scene reads them:
@@ -218,25 +225,22 @@ Rules: each scene states which features drive which visual variable, keeps the H
 (header: scene code + archetype + state; footer: track, progress, time), uses the archetype's
 forms and palette, and responds to all four activation states. No two scenes share a composition.
 
-Phase 2b builds the first six (★); the rest stay on the roadmap.
+The final wave kept ten scenes (owner decision: heuristic, not clone). Each answers a measure
+the face does not show. "Inherited" marks a scene adapted from the author's prior project with
+disclosure (README Provenance); every inherited one was redesigned, none is a one-to-one copy.
 
-| # | Scene | Visual idea | Driven by |
-|---|-------|-------------|-----------|
-| ★1 | **TELEMETRY** | the lab bench: spectrum, L/R dials, dual scope | band, rms/peak, scope |
-| ★2 | **CANDLE CIRCLE** | 43 candles in a séance circle around the emblem; flame height = band, wax melts down with long-term level, smoke drifts toward the louder channel | band, rms history, pan |
-| ★3 | **PROCESSION** | a horizon line; each onset releases a spirit figure (archetype bar form) that walks across, sized by the hit, faster in busy passages | onset, crest, flux, high |
-| ★4 | **POLYGRAPH** | a ghost "lie detector": four pens (low, mid, high, onset) scratch a scrolling paper strip; sudden spectral changes are stamped `ANOMALY` with a frequency readout | low/mid/high, onset, flux, centroid |
-| ★5 | **EMF SWEEP** | radar sweep; blip angle = band, distance = energy; sweep speed follows loudness; onsets ring out as contact pings | band, rms, onset |
-| ★6 | **GATE** | the archetype's structure (alchemy circle, arch of flags, seal frame, torii) frames the stage; a mirrored spectrum flows through it; depth breathes with the low end | band, low, width |
-| 7 | **SIGIL MATRIX** | full-stage dot-matrix emblem lit by the spectrum | band, reveal |
-| 8 | **HEX DUMP** | keygen data wall, band values as hex | band, flux |
-| 9 | **LISSAJOUS** | full-stage X/Y L-vs-R trace | scope, corr |
-| 10 | **PULSE** | ECG-style scrolling waveform with onset marks | scope, onset |
-| 11 | **HORIZON** | spectrum skyline under a moon whose size is loudness | band, rms |
-| 12 | **TUNER** | dial whose needle follows the centroid | centroid |
-| 13 | **MIRROR** | mirrored spectrum around the centre line | band, pan |
-| 14 | **SCROLLER** | demoscene sine scroller over mini meters | onset, rms |
-| 15 | **QUIET** | low-distraction view, activation capped at `AWAKE` | band |
+| Code | Scene | Idea: what it answers that the face does not | Driven by |
+|------|-------|-----------------------------------------------|-----------|
+| S-01 | **TELEMETRY** | the lab bench: X/Y phase square and dual scope, plus a punch (crest) gauge and a correlation needle with a few seconds of history | scope, xy_gain, crest, corr history |
+| S-02 | **CANDLE CIRCLE** | 43 candles in a séance circle around the emblem; flames duck and flare on the downbeat, wax melts with long-term level, smoke drifts to the louder channel | band, downbeat, rms history, pan |
+| S-03 | **PROCESSION** | a shadow-play parade on the horizon; each onset releases a marcher sized by the hit; the count continues across scene switches and the parade is pre-filled on entry | onset, low_hit, crest, flux, bar |
+| S-04 | **POLYGRAPH** | four pens scratch a scrolling paper strip with sub-frame interpolation and ink smoothing; anomalies are stamped in the margin | low/mid/high, onset, flux, centroid |
+| S-05 | **EMF SWEEP** | a centred radar; one revolution per bar, contacts ping on hits; a CONTACTS panel and a PING LOG (bar.beat of each ping) flank the scope | bar, beat_phase, band, low_hit |
+| S-06 | **GATE** | the archetype's gate (alchemy circle, arch of marigolds, paifang, torii); L and R streams flow through it and merge as the mix turns mono | env_l/env_r, hit_l/hit_r, corr, flux, tail |
+| S-07 | **EVP RECORDER** (inherited) | a spirit-voice tape recorder; take count and EVP marks on the tape, one tape-tension meter, reels that answer the music | phrase, transients, crest, low_hold |
+| S-08 | **SPECTRAL RECORD** (inherited) | the spectrum prints into a falling record of the last six seconds with beat ticks, so you read the past back | band history, beat, bar |
+| S-09 | **CROSSING** (inherited) | a corridor of receding thresholds; each gate replays the waveform from one gate-period earlier | scope history, low_hit |
+| S-10 | **SHUTTER** (inherited) | costume jaws that answer the channels: left jaws follow L, right jaws follow R, the aperture opens with stereo width, changing regions chatter | env_l/env_r, hit_l/hit_r, width, flux |
 
 **Show mode** (optional): scenes rotate on phrase boundaries alongside Contest Mode, so a
 judge who just presses Play sees several scenes and archetypes in one track.

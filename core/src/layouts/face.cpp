@@ -85,10 +85,10 @@ void header(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look
     const ActivationOut& act = f.act ? *f.act : kIdle;
     const Archetype& arch = *k.a;
     const float u = g.u, px = g.px, pm = g.px_mark;
-    const Rect H = R(g, kHeader);
+    const Rect H = R(g, g.lay.header);
     const float hy = H.cy();
     const float gap = 8.0f * px;
-    const float left = g.snap(g.sx(10.0f)), right = g.snap(g.sx(950.0f));
+    const float left = g.snap(g.sx(g.lay.header.x + 10.0f)), right = g.snap(g.sx(g.lay.header.right() - 10.0f));
 
     dl.set_glow(0.35f * k.r2);
     float x = left + txt(dl, f, left, g.snap(hy - 3.5f * pm), pm, kSlotInk, 1.0f, "GR\xCA\xB7" "AVE");
@@ -233,10 +233,11 @@ void window_frame(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowO
     const float u = g.u, px = g.px, hair = g.hair;
     static const StageOut kIdleStage{};
     const StageOut& stg = f.stage ? *f.stage : kIdleStage;
-    const Rect tab = R(g, kTab);
-    const Rect w = R(g, kWindow);
+    const Rect tab = R(g, g.lay.tab);
+    const Rect w = R(g, g.lay.window);
     const float ty = g.snap(tab.cy() - 3.5f * px);
-    float x = tab.x + 2.0f * u;
+    const float inset = (g.lay.portrait ? 30.0f : 2.0f) * u;   // portrait: clear of the body's corner glyphs
+    float x = tab.x + inset;
     x += txt(dl, f, x, ty, px, kSlotHudDim, 1.0f, scene.code);
     x += txt(dl, f, x, ty, px, kSlotHudDim, 1.0f, " // ");
     txt(dl, f, x, ty, px, kSlotHud, 1.0f, scene.name);
@@ -248,11 +249,11 @@ void window_frame(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowO
         ml.t.append("CONTEST ");
         const float left = f.contest_period_s - stg.turn_elapsed_s;
         ml.t.append_mmss(left > 0.0f ? left : 0.0f);
-    } else {
-        ml.t.append("MANUAL");
+    } else if (!sh.show) {
+        ml.t.append("MANUAL");   // only the active mode: SHOW alone replaces MANUAL (QA #11)
     }
-    if (sh.show) ml.t.append("  SHOW");
-    txt(dl, f, tab.right() - 2.0f * u, ty, px, kSlotHudDim, 1.0f, ml.str(), kAlignRight);
+    if (sh.show) ml.t.append(ml.t.len > 0 ? "  SHOW" : "SHOW");
+    txt(dl, f, tab.right() - inset, ty, px, kSlotHudDim, 1.0f, ml.str(), kAlignRight);
     // window outline + corner brackets (the fixed grammar of the stage)
     dl.set_color(kSlotInkDim, 0.45f);
     dl.rect_stroke(w.x, w.y, w.w, w.h, hair);
@@ -272,6 +273,56 @@ void window_frame(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowO
 void wings(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look& k, const State& st,
            const Features& fe) {
     const float u = g.u, px = g.px, hair = g.hair;
+    if (g.lay.portrait) {   // portrait: one horizontal bar, L grows left from the centre, R grows right
+        const Rect B = R(g, g.lay.wing_l);
+        const float th = 7.0f * px, ty = g.snap(B.cy() - 0.5f * th);
+        const float lamp = g.snap(5.0f * px);
+        const float lab = pixel_font::width("L", px) + 3.0f * px + lamp + 4.0f * u;
+        const float x0 = g.snap(B.x + lab), x1 = g.snap(B.right() - lab), cx = g.snap(0.5f * (x0 + x1));
+        const float half = cx - x0;
+        for (int side = 0; side < 2; ++side) {
+            const bool clip = side == 0 ? fe.clip_l : fe.clip_r;
+            const float lx = side == 0 ? B.x : g.snap(B.right() - lamp);
+            const float tx = side == 0 ? g.snap(B.x + lamp + 3.0f * px) : g.snap(B.right() - lamp - 3.0f * px);
+            txt(dl, f, tx, ty, px, kSlotHudDim, 1.0f, side == 0 ? "L" : "R", side == 0 ? kAlignLeft : kAlignRight);
+            dl.set_color(clip ? kSlotWarn : kSlotInkDim, clip ? 1.0f : 0.8f);
+            if (clip) dl.rect(lx, g.snap(B.cy() - 0.5f * lamp), lamp, lamp);
+            else dl.rect_stroke(lx, g.snap(B.cy() - 0.5f * lamp), lamp, lamp, hair);
+        }
+        // the empty scale: a slot, 10 % ticks each way, a centre axis
+        const float slot_h = g.snap(0.5f * B.h);
+        dl.set_color(kSlotGrid, 0.9f);
+        dl.rect(x0, g.snap(B.cy() - 0.5f * slot_h), x1 - x0, slot_h);
+        dl.set_color(kSlotInkDim, 0.75f);
+        for (int i = 0; i <= 10; ++i) {
+            const float len = (i % 5 == 0 ? 0.5f : 0.25f) * B.h;
+            const float dx = half * static_cast<float>(i) / 10.0f;
+            dl.line(g.snap(cx - dx), B.y, g.snap(cx - dx), B.y + len, hair);
+            dl.line(g.snap(cx + dx), B.bottom() - len, g.snap(cx + dx), B.bottom(), hair);
+        }
+        if (possessed(k) > 0.01f) {
+            dl.set_color(k.acc(kAccentHot), possessed(k));
+            dl.rect(x0 - 2.0f * hair, B.y, 2.0f * hair, B.h);
+            dl.rect(x1, B.y, 2.0f * hair, B.h);
+        }
+        // envelope = bar length; a hit thickens it (geometry, not brightness)
+        for (int side = 0; side < 2; ++side) {
+            const float w = g.snap(wing_level(env_of(fe, side)) * half);
+            const float t = g.snap(slot_h * (0.6f + 0.8f * unit(hit_of(fe, side))));
+            dl.set_color(k.r1 > 0.35f ? k.acc(kAccent) : kSlotPrimary, 0.95f);
+            if (w > 0.0f) dl.rect(side == 0 ? cx - w : cx, g.snap(B.cy() - 0.5f * t), w, t);
+            const float pk = peak_of(fe, f, side);
+            if (pk > 0.02f) {
+                const float pw = g.snap(wing_level(pk) * half);
+                dl.set_color(k.r1 > 0.35f ? k.acc(kAccentHot) : kSlotInk, 0.9f);
+                dl.rect(side == 0 ? cx - pw - maxf(hair, g.snap(u)) : cx + pw, B.y, maxf(hair, g.snap(u)), B.h);
+            }
+        }
+        dl.set_color(kSlotInk, 0.8f);
+        dl.rect(cx, B.y, hair, B.h);
+        (void)st;
+        return;
+    }
     for (int side = 0; side < 2; ++side) {
         const Rect W = R(g, side == 0 ? kWingL : kWingR);
         const Rect rows = R(g, Rect{(side == 0 ? kWingL : kWingR).x, (side == 0 ? kWingL : kWingR).y + kWingLabelH,
@@ -372,7 +423,7 @@ void wings(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look&
 
 void strip(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look& k, const Features& fe) {
     const float u = g.u, px = g.px, hair = g.hair;
-    const Rect P = R(g, kPlot);
+    const Rect P = R(g, g.lay.plot);
     const float lo = f.band_lo_hz > 1.0f ? f.band_lo_hz : 30.0f;
     const float hi = f.band_hi_hz > lo ? f.band_hi_hz : 16000.0f;
     const float span = std::log(hi / lo);
@@ -442,42 +493,50 @@ struct ListGeo {
     int cells = 0;             // cells shown on this page
     int first = 0;             // item index of cell 0
     int page = 0, pages = 1;
-    bool pager = false;
+    bool pager = false;        // pager column (page buttons + the add box): count >= one page
     Rect prev{}, next{};
+    Rect add{};                // + SUMMON cell (host opens the file picker)
 };
 
 ListGeo list_geo(const stage::Geo& g, const Data& d) {
     ListGeo lg;
     const float u = g.u;
-    const Rect L = R(g, kList);
+    const Rect L = R(g, g.lay.list);
     const int n = d.count;
     lg.pages = page_count(n);
     lg.page = d.page < 0 ? 0 : (d.page >= lg.pages ? lg.pages - 1 : d.page);
-    lg.pager = lg.pages > 1;
-    const float pager_w = lg.pager ? 40.0f * u : 0.0f;
+    // The + SUMMON cell is always on screen: the slot after the last track while the list fits one
+    // page with room to spare, otherwise a box in the pager column under the page buttons.
+    lg.pager = n >= kListPage;
+    const float pager_w = lg.pager ? 66.0f * u : 0.0f;
     const float gx = 4.0f * u, gy = 4.0f * u;
-    const float cw = (L.w - pager_w - static_cast<float>(kListCols - 1) * gx) / static_cast<float>(kListCols);
-    const float ch = (L.h - gy) / static_cast<float>(kListRows);
+    const float cw = (L.w - pager_w - static_cast<float>(g.lay.list_cols - 1) * gx) / static_cast<float>(g.lay.list_cols);
+    const float ch = (L.h - static_cast<float>(g.lay.list_rows - 1) * gy) / static_cast<float>(g.lay.list_rows);
     lg.first = lg.page * kListPage;
     for (int j = 0; j < kListPage && lg.first + j < n; ++j) {
-        const int col = j % kListCols, row = j / kListCols;
+        const int col = j % g.lay.list_cols, row = j / g.lay.list_cols;
         lg.cell[j] = Rect{g.snap(L.x + static_cast<float>(col) * (cw + gx)), g.snap(L.y + static_cast<float>(row) * (ch + gy)),
                           g.snap(cw), g.snap(ch)};
         lg.cells = j + 1;
     }
-    if (lg.pager) {
+    if (lg.pager) {   // row 0: [<] page [>], row 1: [+ ADD]
         const float bx = g.snap(L.right() - pager_w + 6.0f * u);
-        const float bw = g.snap(0.5f * (pager_w - 8.0f * u));
+        const float bw = g.snap(14.0f * u);
         lg.prev = Rect{bx, g.snap(L.y), bw, g.snap(ch)};
-        lg.next = Rect{g.snap(bx + bw + 2.0f * u), g.snap(L.y), bw, g.snap(ch)};
+        lg.next = Rect{g.snap(L.right() - bw), g.snap(L.y), bw, g.snap(ch)};
+        lg.add = Rect{bx, g.snap(L.y + ch + gy), g.snap(L.right() - bx), g.snap(ch)};
+    } else {
+        const int col = n % g.lay.list_cols, row = n / g.lay.list_cols;
+        lg.add = Rect{g.snap(L.x + static_cast<float>(col) * (cw + gx)), g.snap(L.y + static_cast<float>(row) * (ch + gy)),
+                      g.snap(cw), g.snap(ch)};
     }
     return lg;
 }
 
 void now_line(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowOut& sh, const Data& d) {
     const float u = g.u, px = g.px;
-    const float ty = g.snap(g.sy(kNowY));
-    float x = g.snap(g.sx(12.0f));
+    const float ty = g.snap(g.sy(g.lay.now_y));
+    float x = g.snap(g.sx(g.lay.overview.x));
     const bool lost = sh.phase == kPhaseLost;
     x += txt(dl, f, x, ty, px, lost ? kSlotWarn : kSlotHudDim, 1.0f, lost ? "LAST CONTACT" : "NOW PLAYING") + 5.0f * px;
     Line trk;
@@ -491,7 +550,7 @@ void now_line(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowOut& 
     }
     x += txt(dl, f, x, ty, px, kSlotHud, 1.0f, trk.str()) + 5.0f * px;
     const float size = maxf(5.0f * g.hair, g.snap(7.0f * px * 1.15f));
-    const float avail = g.sx(700.0f) - x;
+    const float avail = g.sx(g.lay.overview.right()) - x;
     const int max_cp = static_cast<int>(avail / (0.62f * size));
     char nbuf[kTitleCapacity + 8];
     TextBuf nb{nbuf, static_cast<int>(sizeof(nbuf)), 0};
@@ -518,7 +577,7 @@ float overview_level(float p, const Data& d) {
 
 void overview(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look& k, const Data& d) {
     const float u = g.u, hair = g.hair;
-    const Rect O = R(g, kOverview);
+    const Rect O = R(g, g.lay.overview);
     const float pr = f.duration_s > 0.0f ? clamp01(f.position_s / f.duration_s) : 0.0f;
     const float cy = g.snap(O.cy());
     const float half = 0.5f * O.h - 1.0f * u;
@@ -574,6 +633,32 @@ void overview(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Lo
         dl.rect(g.snap(xp - 0.5f * m), O.y - 2.5f * u, m, g.snap(1.5f * u));
         dl.rect(g.snap(xp - 0.5f * m), O.bottom() + 1.0f * u, m, g.snap(1.5f * u));
     }
+}
+
+// + SUMMON: the add-music cell. A cut-corner bracket frame and a crosshair "+" in the HUD grammar;
+// wide = the only cell of an empty list (spells out what it does).
+void add_cell(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look& k, const Rect& C, bool wide) {
+    if (C.w < 4.0f * g.u || C.h < 4.0f * g.u) return;
+    const float u = g.u, px = g.px, hair = g.hair;
+    const float th = 7.0f * px;
+    dl.set_color(kSlotScreen, 0.9f);
+    dl.rect(C.x, C.y, C.w, C.h);
+    dl.set_color(kSlotInkDim, 0.45f);
+    dl.rect_stroke(C.x, C.y, C.w, C.h, hair);
+    const int hot = k.r1 > 0.35f ? k.acc(kAccent) : kSlotPrimary;
+    dl.set_color(hot, 0.95f);
+    const float arm = minf(6.0f * u, 0.4f * C.h);
+    for (int c : {shapes::kTL, shapes::kTR, shapes::kBR, shapes::kBL}) shapes::bracket(dl, C, c, arm, maxf(hair, g.snap(1.0f * u)));
+    // crosshair plus
+    const float s = g.snap(minf(9.0f * u, 0.55f * C.h)), t = maxf(hair, g.snap(1.5f * u));
+    const float cx = g.snap(C.x + 6.0f * u + 0.5f * s), cy = g.snap(C.cy());
+    dl.rect(g.snap(cx - 0.5f * s), g.snap(cy - 0.5f * t), s, t);
+    dl.rect(g.snap(cx - 0.5f * t), g.snap(cy - 0.5f * s), t, s);
+    const float x = cx + 0.5f * s + 4.0f * u, room = C.right() - 4.0f * u - x;
+    const char* label = wide && room > pixel_font::width("SUMMON  //  ADD MUSIC", px) ? "SUMMON  //  ADD MUSIC"
+                        : room > pixel_font::width("SUMMON", px)                      ? "SUMMON"
+                                                                                     : "ADD";
+    if (room > pixel_font::width(label, px)) txt(dl, f, x, g.snap(C.cy() - 0.5f * th), px, kSlotHud, 1.0f, label);
 }
 
 void track_list(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look& k, const State& st,
@@ -693,10 +778,10 @@ void track_list(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::
         pg.t.append_uint(static_cast<unsigned>(lg.page + 1), 1);
         pg.t.append("/");
         pg.t.append_uint(static_cast<unsigned>(lg.pages), 1);
-        const Rect L = R(g, kList);
-        txt(dl, f, g.snap(0.5f * (lg.prev.x + lg.next.right())), g.snap(L.bottom() - th - 1.0f * u), px, kSlotHudDim, 1.0f,
+        txt(dl, f, g.snap(0.5f * (lg.prev.right() + lg.next.x)), g.snap(lg.prev.cy() - 0.5f * th), px, kSlotHudDim, 1.0f,
             pg.str(), kAlignCenter);
     }
+    add_cell(dl, g, f, k, lg.add, d.count == 0 && !lg.pager);
 }
 
 }  // namespace
@@ -801,7 +886,7 @@ int parse_playlist(const char* text, int bytes, Item* items, int max_items) {
     return n;
 }
 
-Rect window(const stage::Geo& g) { return R(g, kWindow); }
+Rect window(const stage::Geo& g) { return R(g, g.lay.window); }
 
 void draw(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowOut& sh, const Scene& scene,
           const forms::Look& k, const State& st, const Data& d_in) {
@@ -822,19 +907,30 @@ void draw(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowOut& sh, 
     // POSSESSED: the whole face takes the archetype palette for the few seconds of the surge. The
     // backing is the archetype's dark field tone, so light HUD text keeps >= 4.5:1 on it.
     const float pos = possessed(k);
+    // POSSESSED keeps the data ground dark (QA #5): no wash over the window, strip, header text or
+    // footer list. The archetype tone goes to the frame only: the wing columns and gutters get a low
+    // tint (<= 8 %), the stage edges get solid accent bands, header and footer get accent rules.
     if (pos > 0.01f) {
-        const Rect H = R(g, kHeader), F = R(g, kFooter);
-        dl.set_color(k.acc(kAccentField), 0.30f * pos);
-        dl.rect(g.st.x, H.bottom(), g.st.w, F.y - H.bottom());
-        dl.set_color(k.acc(kAccentField), 0.6f * pos);   // 0.6 keeps hud_dim >= 4.5:1 for every archetype
-        dl.rect(g.st.x, g.st.y, g.st.w, H.h);
-        dl.set_color(k.acc(kAccentField), 0.6f * pos);
-        dl.rect(g.st.x, F.y, g.st.w, g.st.bottom() - F.y);
+        const Rect H = R(g, g.lay.header), F = R(g, g.lay.footer), W = R(g, g.lay.window);
+        const float mid_h = F.y - H.bottom();
+        dl.set_color(k.acc(kAccentField), 0.08f * pos);
+        dl.rect(g.st.x, H.bottom(), W.x - g.st.x, mid_h);
+        dl.rect(W.right(), H.bottom(), g.st.right() - W.right(), mid_h);
+        const float band = maxf(2.0f * g.hair, g.snap(3.0f * g.u));
+        dl.set_color(k.acc(kAccent), 0.85f * pos);
+        dl.rect(g.st.x, g.st.y, g.st.w, band);
+        dl.rect(g.st.x, g.st.bottom() - band, g.st.w, band);
+        dl.rect(g.st.x, g.st.y, band, g.st.h);
+        dl.rect(g.st.right() - band, g.st.y, band, g.st.h);
+        const float rule = maxf(g.hair, g.snap(1.0f * g.u));
+        dl.set_color(k.acc(kAccentHot), 0.7f * pos);
+        dl.rect(g.st.x, g.snap(H.bottom() - rule), g.st.w, rule);
+        dl.rect(g.st.x, g.snap(F.y), g.st.w, rule);
     }
     // rails between the strips (costume pattern from AWAKE on, neutral ticks at rest)
-    forms::rail(dl, k, R(g, kRailTop), f.bands, kBandCount, true);
+    forms::rail(dl, k, R(g, g.lay.rail_top), f.bands, kBandCount, true);
     {   // bottom divider: a plain scale (one costume rail per face keeps the draw list lean)
-        const Rect rb = R(g, kRailBottom);
+        const Rect rb = R(g, g.lay.rail_bottom);
         dl.set_color(kSlotInkDim, 0.5f);
         dl.line(rb.x, rb.cy(), rb.right(), rb.cy(), g.hair);
         if (pos > 0.01f) {   // POSSESSED: a solid accent bar
@@ -848,13 +944,14 @@ void draw(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowOut& sh, 
     strip(dl, g, f, k, fe);
     // costume corners on the instrument body (wings + window + strip)
     {
-        const Rect body = R(g, Rect{kWingL.x, kWingL.y, kWingR.right() - kWingL.x, kWingL.h});
+        const Rect body = g.lay.portrait ? R(g, Rect{g.lay.tab.x, g.lay.tab.y, g.lay.tab.w, g.lay.strip.bottom() - g.lay.tab.y})
+                                     : R(g, Rect{g.lay.wing_l.x, g.lay.wing_l.y, g.lay.wing_r.right() - g.lay.wing_l.x, g.lay.wing_l.h});
         if (pos > 0.01f) {   // POSSESSED: the instrument body and the window get an accent frame
             const float lw = maxf(2.0f * g.hair, g.snap(1.5f * g.u));
             dl.set_glow(0.5f * pos);
             dl.set_color(k.acc(kAccent), 0.9f * pos);
             dl.rect_stroke(body.x - 3.0f * g.u, body.y - 2.0f * g.u, body.w + 6.0f * g.u, body.h + 4.0f * g.u, lw);
-            const Rect w = R(g, kWindow);
+            const Rect w = R(g, g.lay.window);
             dl.set_color(k.acc(kAccentHot), 0.8f * pos);
             dl.rect_stroke(w.x, w.y, w.w, w.h, lw);
             dl.set_glow(0.0f);
@@ -872,24 +969,25 @@ void draw(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowOut& sh, 
     in.lo = fe.low_hold > 0.0f ? fe.low_hold : fe.low;
     in.md = fe.mid_hold > 0.0f ? fe.mid_hold : fe.mid;
     in.hi = fe.high_spark > 0.0f ? fe.high_spark : fe.high;
-    in.corr = fe.corr;
+    // stopped / SIGNAL LOST: no signal, no correlation reading (QA #13)
+    in.corr = (f.state == 0 || sh.phase == kPhaseLost) ? 0.0f : fe.corr;
     in.pan = fe.pan;
     in.clip_l = fe.clip_l;
     in.clip_r = fe.clip_r;
     in.px = g.px;
     in.sink = f.text_sink;
-    forms::bay(dl, k, R(g, kBay), g.u, in);
+    forms::bay(dl, k, R(g, g.lay.bay), g.u, in);
     // footer rule
     dl.set_color(kSlotInkDim, 0.35f);
-    const float fy = g.snap(g.sy(kFooter.y));
-    dl.line(g.sx(10.0f), fy, g.sx(950.0f), fy, g.hair);
+    const float fy = g.snap(g.sy(g.lay.footer.y));
+    dl.line(g.sx(g.lay.header.x + 10.0f), fy, g.sx(g.lay.header.right() - 10.0f), fy, g.hair);
 }
 
 Hit hit_test(const stage::Geo& g, const Data& d, float x, float y) {
     Hit h;
     if (!g.valid) return h;
     auto in = [&](Rect r, float pad) { return x >= r.x - pad && x < r.right() + pad && y >= r.y - pad && y < r.bottom() + pad; };
-    const Rect O = R(g, kOverview);
+    const Rect O = R(g, g.lay.overview);
     if (in(O, 3.0f * g.u)) {
         h.kind = 2;
         h.t = clamp01((x - O.x) / maxf(O.w, 1.0f));
@@ -902,6 +1000,10 @@ Hit hit_test(const stage::Geo& g, const Data& d, float x, float y) {
             h.index = lg.first + j;
             return h;
         }
+    }
+    if (lg.add.w > 0.0f && in(lg.add, 0.0f)) {
+        h.kind = 4;
+        return h;
     }
     if (lg.pager) {
         if (in(lg.prev, 1.0f * g.u) && lg.page > 0) {

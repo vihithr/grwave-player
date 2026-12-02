@@ -5,7 +5,11 @@
 // footfall lands on the beat (shared gait pulled onto beat_phase, never jumping), a new marcher enters on
 // each downbeat and a footfall mark per beat (taller on the bar) rides the ground; low_hit steps the
 // horizon 1 -> 3 px; a kick (kit::Kick) shakes the whole ground 5 units down and back, stamps the ground
-// layers into a V and every marcher stamps (hops). Unlocked it falls back to onset beats and flux pace. Pause freezes, seek drops the parade.
+// layers into a V and every marcher stamps (hops). Unlocked it falls back to onset beats and flux pace. Pause freezes; a seek places the parade again for the new position.
+// Composition: a far row (half size, slower, on beat 3 of each bar) walks a second horizon inside the screen;
+// the sky carries fixed stars and a scanline moon that waxes over the bar (lit fraction = bar phase).
+// MARCHERS counts the marchers entered since the track started (one per bar when locked), derived from the
+// track state, and on scene entry the parade is placed where it would be had the scene been showing all along.
 // States: DORMANT hollow specimen markers on a ruled horizon; AWAKE a faint backlit screen,
 // filled silhouettes; MANIFEST the screen opens, figures take the archetype bar form / cap glyph,
 // the rail pattern hangs over the screen; POSSESSED the archetype emblem rises as a giant shadow
@@ -25,17 +29,23 @@ namespace grwave {
 
 namespace {
 
-constexpr int kMaxFigures = 28;
+constexpr int kMaxFigures = 40;
 constexpr float kBasePace = 48.0f;      // stage units per second at PACE 1.0
-constexpr float kMinSpawnGap = 0.16f;   // seconds between two spawns
+constexpr float kMinSpawnGap = 0.16f;   // seconds between two spawns (tempo locked)
+// shortcut: unlocked there is no bar to count, so one marcher enters per kFreeGap seconds of play (on an
+// onset when one comes); replace with a real onset count once the core keeps one.
+constexpr float kFreeGap = 1.5f;
+constexpr float kBackPace = 0.6f;       // the far row walks slower (parallax)
+constexpr float kBackScale = 0.52f;     // far row figure height relative to the front row
 
 struct Figure {
     float x;        // feet position, stage units from body.x
     float h;        // height in stage units
     float phase;    // gait phase (radians)
     float seed;     // 0..1 per-figure variation
-    int id;         // running number shown on DORMANT markers
+    int id;         // running number shown on DORMANT markers (front row: the marcher's entry number)
     int live;
+    int row;        // 0 front (on the horizon), 1 far row (behind, smaller, slower)
 };
 
 struct Mark {
@@ -59,6 +69,9 @@ struct State {
     int prev_beat;
     int locked;
     kit::Kick kk;        // discrete kick event: the whole parade hops, the horizon buckles
+    int started;         // the parade was placed for the current track position (scene entry)
+    int back_toggle;     // unlocked: every other front entry also sends a far-row marcher
+    float bar_phase;     // 0..1 within the bar (moon), frozen on pause
 };
 static_assert(sizeof(State) <= kSceneMemBytes, "PROCESSION state exceeds scene memory");
 
@@ -80,18 +93,20 @@ void reset(void* mem) {
     s->last_spawn = -10.0f;
 }
 
-void spawn(State& s, const Features& ft, float body_w_u) {
+// A new marcher queued at the entrance of its row. Returns it (nullptr when the row is saturated).
+Figure* spawn(State& s, const Features& ft, float body_w_u, int row, int id) {
     const float drive = clamp01(0.55f * unit(ft.onset) + 0.45f * unit(ft.crest));
     // shortcut: +-10 % per-figure jitter so a steady beat is not a row of clones; remove if
     // real tracks already vary enough through onset and crest.
-    const float jit = 0.9f + 0.2f * hash01(static_cast<unsigned>(s.serial) * 747796405u + 3u);
-    const float h = (62.0f + 92.0f * drive) * jit;
-    const float gap = 0.42f * h + 10.0f;
+    const unsigned key = static_cast<unsigned>(id * 2 + row);
+    const float jit = 0.9f + 0.2f * hash01(key * 747796405u + 3u);
+    const float h = (104.0f + 66.0f * drive) * jit * (row ? kBackScale : 1.0f);
+    const float gap = 0.55f * h + 10.0f;
     float x = -0.45f * h;
-    // Queue behind the last figure still waiting at the entrance.
+    // Queue behind the last figure of the same row still waiting at the entrance.
     for (const Figure& f : s.fig)
-        if (f.live && f.x - gap < x) x = f.x - gap;
-    if (x < -0.9f * body_w_u) return;   // queue full: the parade is saturated
+        if (f.live && f.row == row && f.x - gap < x) x = f.x - gap;
+    if (x < -0.9f * body_w_u) return nullptr;   // queue full: the parade is saturated
     int slot = -1;
     for (int i = 0; i < kMaxFigures; ++i)
         if (!s.fig[i].live) { slot = i; break; }
@@ -103,10 +118,12 @@ void spawn(State& s, const Features& ft, float body_w_u) {
     Figure& f = s.fig[slot];
     f.x = x;
     f.h = h;
-    f.phase = 0.0f;
-    f.seed = hash01(static_cast<unsigned>(s.serial) * 2654435761u + 17u);
-    f.id = ++s.serial % 100;
+    f.phase = s.gait;
+    f.seed = hash01(key * 2654435761u + 17u);
+    f.id = id % 100;
     f.live = 1;
+    f.row = row;
+    return &f;
 }
 
 float wrap_pi(float a) {   // to -pi/2..pi/2 (the gait |sin| has period pi)
@@ -115,36 +132,99 @@ float wrap_pi(float a) {   // to -pi/2..pi/2 (the gait |sin| has period pi)
     return a - 0.5f * kPi;
 }
 
+float pace_target(const Frame& fr, const Features& ft, const kit::Music& mu) {
+    if (mu.locked) {   // the parade travels one stride per beat
+        const float t = clampf(kStride * mu.bpm / 60.0f / kBasePace, 0.3f, 2.4f);
+        return fr.reduced_motion ? 0.5f * t : t;
+    }
+    return fr.reduced_motion ? 0.3f + 0.3f * unit(ft.flux) : 0.35f + 1.65f * unit(ft.flux);
+}
+
+// Marchers entered since the track started, from the track state alone, so a scene re-entry (scene memory
+// is zeroed) or a seek continues the count: one per bar when locked, else estimated from the play time.
+int entered_so_far(const Frame& fr, const kit::Music& mu) {
+    if (mu.locked) return mu.bar + 1;
+    return fr.position_s > 0.0f ? static_cast<int>(fr.position_s / kFreeGap) : 0;
+}
+
+// Scene entry: place the parade where it would be had the scene been showing all along. The marcher who
+// entered n bars ago has walked n bars of road (the far row from half a bar later, at its slower pace).
+void prefill(State& s, const Frame& fr, const Features& ft, const kit::Music& mu, float body_w_u) {
+    s.pace = pace_target(fr, ft, mu);
+    const float v = kBasePace * s.pace;
+    const float period = mu.locked ? 240.0f / mu.bpm : kFreeGap;   // seconds between two entries
+    const float frac = mu.locked ? mu.bar_phase : 0.5f;
+    if (mu.locked) s.gait = kPi * mu.beat_phase;
+    for (int row = 1; row >= 0; --row) {
+        const float d = v * period * (row ? kBackPace : 1.0f);
+        const float off = row ? std::fmod(frac + 0.5f, 1.0f) : frac;
+        float x = 0.0f;
+        for (int n = 0; n < s.serial && n < kMaxFigures / 2; ++n) {
+            Figure* f = spawn(s, ft, body_w_u, row, s.serial - n);
+            if (!f) break;
+            // never closer than the entrance queue would have let them walk in
+            x = n == 0 ? -0.45f * f->h + off * d : x + maxf(d, 0.55f * f->h + 10.0f);
+            f->x = x;
+            if (f->x - 0.5f * f->h > body_w_u) {
+                f->live = 0;
+                break;
+            }
+        }
+    }
+    if (mu.locked) {   // the footfall marks of the beats already walked
+        const float stride = v * 60.0f / mu.bpm;
+        for (int n = 0; n < kMarks; ++n) {
+            const float x = (static_cast<float>(n) + mu.beat_phase) * stride;
+            if (x > body_w_u) break;
+            Mark& m = s.mark[s.mark_next];
+            s.mark_next = (s.mark_next + 1) % kMarks;
+            m.x = x;
+            m.bar = ((mu.beat_in_bar - n) % 4 + 4) % 4 == 0 ? 1 : 0;
+            m.live = 1;
+        }
+    }
+}
+
 void advance(State& s, const Frame& fr, const Features& ft, const kit::Music& mu, float body_w_u) {
-    if (mu.jumped) {   // seek: the parade so far is a trail; clocks stay
+    if (mu.jumped) {   // seek: the parade is placed again for the new position (it is a function of the track
+        // position, like the count); clocks stay
         for (Figure& f : s.fig) f.live = 0;
         for (Mark& m : s.mark) m.live = 0;
+        s.serial = entered_so_far(fr, mu);
+        s.started = 0;
     }
     const float dt = mu.dt;
     if (!(dt > 0.0f)) return;
     s.t += dt;
     s.locked = mu.locked ? 1 : 0;
-    if (s.serial == 0) {   // first playing frame after a reset: the parade is already under way
-        for (int i = 0; i < 5; ++i) {
-            spawn(s, ft, body_w_u);
-            for (Figure& f : s.fig)
-                if (f.live && f.id == s.serial % 100) f.x = body_w_u * (0.86f - 0.18f * static_cast<float>(i));
-        }
+    s.bar_phase = mu.bar_phase;
+    if (!s.started) {   // first playing frame after a reset: the parade is already under way
+        s.started = 1;
+        s.serial = entered_so_far(fr, mu);
+        prefill(s, fr, ft, mu, body_w_u);
     }
-    float target;
-    if (mu.locked) {   // the parade travels one stride per beat
-        target = clampf(kStride * mu.bpm / 60.0f / kBasePace, 0.3f, 2.4f);
-        if (fr.reduced_motion) target *= 0.5f;
-    } else {
-        target = fr.reduced_motion ? 0.3f + 0.3f * unit(ft.flux) : 0.35f + 1.65f * unit(ft.flux);
-    }
+    const float target = pace_target(fr, ft, mu);
     s.pace += (target - s.pace) * (1.0f - std::exp(-dt / 0.6f));
-    // a new marcher on each bar once the tempo is locked, else on each onset beat
-    const bool enter = mu.locked ? mu.downbeat : ft.beat;
+    // a new marcher on each bar once the tempo is locked; unlocked one per kFreeGap seconds of play, taken on
+    // an onset beat in the second half of its slot or on the clock at its end, so the count stays derivable
+    // from the play time. The far row gets one on beat 3 of each bar (unlocked: every other front entry).
+    // shortcut: a host that never sets position_s (unit rigs) runs on the scene clock instead.
+    const float pos = fr.position_s > 0.0f ? fr.position_s : s.t;
+    const int due = static_cast<int>(pos / kFreeGap);
+    const bool free_enter = due > s.serial && (ft.beat || pos - static_cast<float>(due) * kFreeGap > 0.5f * kFreeGap);
+    const bool enter = mu.locked ? mu.downbeat : free_enter;
     if (enter && s.t - s.last_spawn >= kMinSpawnGap) {
-        spawn(s, ft, body_w_u);
+        if (mu.locked) {
+            s.serial = mu.bar + 1;
+            spawn(s, ft, body_w_u, 0, s.serial);
+        } else {
+            ++s.serial;
+            spawn(s, ft, body_w_u, 0, s.serial);
+            if (s.back_toggle ^= 1) spawn(s, ft, body_w_u, 1, s.serial);
+        }
         s.last_spawn = s.t;
     }
+    if (mu.locked && mu.beat && mu.beat_in_bar == 2) spawn(s, ft, body_w_u, 1, s.serial);
     if (mu.beat) {   // a footfall mark at the entrance, long on the downbeat
         Mark& m = s.mark[s.mark_next];
         s.mark_next = (s.mark_next + 1) % kMarks;
@@ -161,9 +241,10 @@ void advance(State& s, const Frame& fr, const Features& ft, const kit::Music& mu
     }
     for (Figure& f : s.fig) {
         if (!f.live) continue;
-        f.x += v * dt;
+        const float fv = v * (f.row ? kBackPace : 1.0f);
+        f.x += fv * dt;
         if (mu.locked) f.phase += wrap_pi(s.gait - f.phase) * (1.0f - std::exp(-dt / 0.25f)) + dt * kPi * mu.bpm / 60.0f;
-        else f.phase += v * dt / (0.42f * f.h) * kPi;
+        else f.phase += fv * dt / (0.42f * f.h) * kPi;
         if (f.phase > 1000.0f) f.phase -= 318.0f * kPi;
         if (f.x - 0.5f * f.h > body_w_u) f.live = 0;
     }
@@ -417,9 +498,11 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     // ---- the backlit screen (AWAKE and up). It opens taller with each state.
     const float open = clamp01(0.45f * k.r1 + 0.35f * k.r2 + 0.2f * k.surge) * enter;
     const float sx = B.x + 0.04f * B.w, sw = 0.92f * B.w;
-    // a kick rattles the screen: its top edge and the rail hanging from it jump 5 units and settle
-    const float sh = B.h * 0.64f * open;
+    // a kick rattles the screen: its top edge and the rail hanging from it jump 5 units and settle.
+    // MANIFEST opens it to the full height of the window above the horizon (9 units kept for the rattle).
+    const float sh = maxf(0.0f, hz - B.y - 9.0f * u) * clamp01(1.25f * open);
     const float st = hz - sh - 5.0f * u * kit::shock(s.kk) * (fr.reduced_motion ? 0.4f : 1.0f) * open;
+    const float hzb = hz - 0.13f * B.h;   // the far row's horizon
     if (open > 0.01f) {
         k.color(dl, kSlotInkDim, 0.10f * k.r1 * (1.0f - k.r2));
         dl.rect(sx, st, sw, sh);
@@ -430,7 +513,45 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
             k.color(dl, k.acc(kAccentGlow), 0.14f * k.surge);
             dl.rect(sx, st, sw, sh);
         }
-        k.color(dl, kSlotInkDim, 0.45f * open);
+        const float rh = clampf(13.0f * u, 8.0f, 30.0f);
+        // ---- sky: fixed stars and a moon that waxes over the bar (lit fraction = bar phase; new moon on
+        // the downbeat, when the next marcher enters). Unlocked there is no bar: a dim full moon.
+        if (k.r1 > 0.01f && sh > 60.0f * u) {
+            const float sky0 = st + rh + 6.0f * u, sky1 = hzb - 0.55f * (hz - hzb) - 40.0f * u;
+            const float mr = clampf(0.075f * sh, 6.0f * u, 26.0f * u);
+            const float mx = sx + 0.86f * sw, my = sky0 + mr + 4.0f * u;
+            float sxy[2 * 24];
+            int ns = 0;
+            for (int i = 0; i < 24 && sky1 > sky0; ++i) {
+                const float x = sx + (0.03f + 0.94f * hash01(static_cast<unsigned>(i) * 2246822519u + 7u)) * sw;
+                const float y = sky0 + hash01(static_cast<unsigned>(i) * 3266489917u + 11u) * (sky1 - sky0);
+                if (std::fabs(x - mx) < 1.8f * mr && std::fabs(y - my) < 1.8f * mr) continue;
+                sxy[2 * ns] = kit::snap(x, hair);
+                sxy[2 * ns + 1] = kit::snap(y, hair);
+                ++ns;
+            }
+            dl.set_glow(0.4f * glow);
+            k.color(dl, k.r2 > 0.01f ? k.acc(kAccentInk) : kSlotInkDim, 0.55f * k.r1 * open);
+            if (ns > 0) dl.dots(maxf(hair * 1.5f, 1.6f * u), ns, sxy);
+            const float lit = s.locked ? s.bar_phase : 1.0f;
+            const int rows = 14;
+            const float rhh = 2.0f * mr / static_cast<float>(rows);
+            for (int i = 0; i < rows; ++i) {   // scanline moon: dark disc, lit part from the right limb
+                const float dy = -mr + (static_cast<float>(i) + 0.5f) * rhh;
+                const float w = std::sqrt(maxf(0.0f, mr * mr - dy * dy));
+                const float xt = mx + w * (1.0f - 2.0f * lit);
+                const float y = kit::snap(my + dy - 0.5f * rhh, hair), hh = maxf(hair, rhh - hair);
+                k.color(dl, kSlotInkDim, 0.22f * k.r1 * open);
+                dl.rect(mx - w, y, w * 2.0f, hh);
+                k.color(dl, k.r2 > 0.01f ? k.acc(kAccent) : kSlotInk, (s.locked ? 0.85f : 0.45f) * k.r1 * open);
+                if (mx + w - xt > hair) dl.rect(xt, y, mx + w - xt, hh);
+            }
+            dl.set_glow(0.0f);
+        }
+        // the far row's ground: a thin second horizon inside the screen
+        k.color(dl, kSlotInkDim, 0.35f * open);
+        dl.line(sx, hzb, sx + sw, hzb, hair);
+        k.color(dl, kSlotInkDim, 0.6f * open);
         dl.line(sx, st, sx, hz, hair);
         dl.line(sx + sw, st, sx + sw, hz, hair);
         dl.line(sx, st, sx + sw, st, hair);
@@ -438,14 +559,13 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         if (k.r1 > 0.01f) {
             forms::Look kr = k;
             kr.alpha *= k.r1 * open;
-            const float rh = clampf(13.0f * u, 8.0f, 30.0f);
             forms::rail(dl, kr, Rect{sx, st + hair, sw, rh}, fr.bands, kBandCount, true);
         }
     }
 
     // ---- POSSESSED: the archetype emblem rises behind the screen as a giant shadow
     if (k.surge > 0.02f && open > 0.05f && k.a->emblem.matrix) {
-        const float gs = minf(sh * 1.02f, sw * 0.5f);
+        const float gs = minf(sh, sw * 0.5f);
         const float rise = fr.reduced_motion ? 0.0f : (1.0f - k.surge) * 0.25f * gs;
         const Rect gb{B.cx() - 0.5f * gs, hz - gs + rise, gs, gs};
         // A shadow is solid: every masked cell, not a spectrum fill.
@@ -524,26 +644,30 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
             dl.line(bar_xy[2 * i], bar_xy[2 * i + 1] - 4.0f * u, bar_xy[2 * i], g1 + 2.0f * u, maxf(hair, 1.0f * u));
     }
 
-    // ---- figures
+    // ---- figures: the far row first (smaller, hazier, on its own horizon), then the front row.
+    // Front height is capped so the tallest figure, its lantern, a kick hop and the POSSESSED lift stay inside.
     float spark[2 * 4 * kMaxFigures];
     int spark_n = 0;
-    int marchers = 0;
     const float label_px = snap(1.0f * u, hair);
+    const float h_cap = maxf(8.0f * u, (hz - B.y - 12.0f * u) / 1.45f);
+    for (int row = 1; row >= 0; --row) {
+    const float base = row ? hzb : hz;
+    const float haze = row ? 0.5f * clamp01(4.0f * open) : 1.0f;   // the far row needs the screen's ground
+    if (haze <= 0.01f) continue;
     for (const Figure& f : s.fig) {
-        if (!f.live) continue;
-        const float H = f.h * u;
+        if (!f.live || f.row != row) continue;
+        const float H = minf(f.h * u, row ? kBackScale * h_cap : h_cap);
         const float fx = B.x + f.x * u;
         // Figures emerge from and fade into the wings, so nothing is drawn outside the body.
         const float edge = clamp01(minf(fx - B.x - 0.35f * H, B.right() - fx - 0.5f * H) / (0.5f * H)) * enter;
         if (edge <= 0.01f) continue;
-        ++marchers;
-        const float a_marker = (1.0f - k.r2) * edge;
+        const float a_marker = (1.0f - k.r2) * edge * haze;
         // kick: every figure stamps (hops, overshoots and lands)
-        const float hop = kick_s * (9.0f * u + 0.12f * H) * (0.8f + 0.4f * f.seed);
-        const Ctx cf{dl, fr, k, u, hz - hop, glow, unit(ft.high), B.x};
+        const float hop = kick_s * (9.0f * u + 0.12f * H) * (0.8f + 0.4f * f.seed) * haze;
+        const Ctx cf{dl, fr, k, u, base - hop, glow, unit(ft.high), B.x};
         if (a_marker > 0.01f) {
             marker(cf, f, fx, H, a_marker, k.r1);
-            if (k.r1 < 0.6f) {
+            if (k.r1 < 0.6f && row == 0) {
                 Line id;
                 id.t.append_uint(static_cast<unsigned>(f.id), 2);
                 k.color(dl, kSlotHudDim, a_marker * (1.0f - k.r1));
@@ -552,10 +676,11 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         }
         if (k.r2 > 0.01f) {
             const float lift = fr.reduced_motion ? 0.0f : k.surge * (0.08f + 0.1f * f.seed) * H;
-            const float fy = hz - hop + bob(k.a->bar, f.phase, H, fr.reduced_motion) - lift;
-            const Pose p = spirit(cf, f, fx, fy, H, k.r2 * edge);
-            lantern(cf, f, p, H, k.r2 * edge, edge > 0.9f ? &spark[0] : nullptr, &spark_n);
+            const float fy = base - hop + bob(k.a->bar, f.phase, H, fr.reduced_motion) - lift;
+            const Pose p = spirit(cf, f, fx, fy, H, k.r2 * edge * haze);
+            lantern(cf, f, p, H, k.r2 * edge * haze, edge > 0.9f && row == 0 ? &spark[0] : nullptr, &spark_n);
         }
+    }
     }
 
     // ---- POSSESSED: sparks / petals rise from every lantern
@@ -591,7 +716,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     const float ry = B.bottom() - 7.0f * px - 6.0f * u;
     Line l;
     l.t.append("MARCHERS ");
-    l.t.append_uint(static_cast<unsigned>(marchers), 2);
+    l.t.append_uint(static_cast<unsigned>(s.serial % 1000), 2);
     l.t.append("  PACE ");
     l.t.append_fixed1(s.pace);
     k.color(dl, kSlotHud, 1.0f);

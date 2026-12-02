@@ -56,13 +56,9 @@ const Scene& scene_at(int i);
 // ---- Phase 2c P-C additions (end of contract): scenes inherited from the author's prior project
 extern const Scene kSceneEvpRecorder;      // S-07  scenes/evp_recorder.cpp
 extern const Scene kSceneSpectralRecord;   // S-08  scenes/spectral_record.cpp
-// Phase 2c wave 3 (lead contract): remaining inherited scenes.
-extern const Scene kSceneHexDump;          // S-09  scenes/hex_dump.cpp        (prior TRACK)
-extern const Scene kSceneDescent;          // S-10  scenes/descent.cpp         (prior SINK)
-extern const Scene kSceneCrossing;         // S-11  scenes/crossing.cpp        (prior DIVE)
-extern const Scene kSceneLissajous;        // S-12  scenes/lissajous.cpp       (prior RING centre XY)
-extern const Scene kSceneShutter;          // S-13  scenes/shutter.cpp         (prior SHUTTER)
-extern const Scene kSceneWeave;            // S-14  scenes/weave.cpp           (prior LOOM)
-extern const Scene kSceneContacts;         // S-15  scenes/contacts.cpp        (prior RELAY)
+// Phase 2c wave 3 (lead contract): remaining inherited scenes. Phase 2c final wave cut the five weakest
+// (owner decision: heuristic, not clone) and renumbered the rest.
+extern const Scene kSceneCrossing;         // S-09  scenes/crossing.cpp        (prior DIVE, redesigned)
+extern const Scene kSceneShutter;          // S-10  scenes/shutter.cpp         (prior SHUTTER, redesigned)
 
 }  // namespace grwave

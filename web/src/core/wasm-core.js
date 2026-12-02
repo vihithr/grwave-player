@@ -18,7 +18,8 @@
 //   setOverview(peaks, points)   whole-track [peakL, peakR] pairs 0..1 (points 0 clears)
 //   setPlaylist(items, current)  canvas track list, items [{title, duration}]
 //   pageBy(delta)                turn the canvas list page (+1 / -1)
-//   hitTest(x, y)                {kind: 'none'|'track'|'seek'|'page', index, t} at CSS px
+//   showItem(i)                  turn the canvas list to the page holding item i
+//   hitTest(x, y)                {kind: 'none'|'track'|'seek'|'page'|'add', index, t} at CSS px
 //   (reset() keeps the overview and the playlist; they are re-sent after a sample-rate change)
 //   destroy()
 //
@@ -39,7 +40,7 @@ const SHOW_FLOATS = 9;
 const OVERVIEW_MAX_POINTS = 1024;
 const PLAYLIST_BYTES = 16384;
 const PLAYLIST_MAX_ITEMS = 256;
-const HIT_KINDS = ['none', 'track', 'seek', 'page'];
+const HIT_KINDS = ['none', 'track', 'seek', 'page', 'add'];
 
 // Shared idle values for cores without ABI v2. Never written.
 const IDLE_ACTIVATION = new Float32Array(ACTIVATION_FLOATS);
@@ -270,7 +271,9 @@ export class WasmCore {
     const cap = PLAYLIST_BYTES - 1;
     for (let i = 0; i < items.length && i < PLAYLIST_MAX_ITEMS; i++) {
       const it = items[i] || {};
-      const dur = Number.isFinite(it.duration) && it.duration > 0 ? it.duration.toFixed(2) : '0';
+      const dur = Number.isFinite(it.duration) && it.duration > 0
+        ? (Math.floor(it.duration * 100) / 100).toFixed(2)   // floor, never round up: 159.996 s stays 02:39 like PLAY TIME
+        : '0';
       const line = `${dur}\t${String(it.title ?? '').replace(/[\t\n\r\0]/g, ' ')}\n`;
       const lb = m.lengthBytesUTF8(line);
       if (bytes + lb > cap) break;   // whole items only
@@ -287,7 +290,12 @@ export class WasmCore {
     if (this.hasV4) this.m._grwave_playlist_page(this.ctx, delta > 0 ? 1 : delta < 0 ? -1 : 0);
   }
 
-  /** Canvas click mapping (CSS px relative to the canvas) -> {kind: 'none'|'track'|'seek'|'page', index, t}. */
+  /** Turn the canvas list to the page holding item i (no-op on a core without the export). */
+  showItem(i) {
+    if (this.hasV4 && typeof this.m._grwave_playlist_show === 'function') this.m._grwave_playlist_show(this.ctx, i | 0);
+  }
+
+  /** Canvas click mapping (CSS px relative to the canvas) -> {kind: 'none'|'track'|'seek'|'page'|'add', index, t}. */
   hitTest(x, y) {
     if (!this.hasV4) return { kind: 'none', index: -1, t: 0 };
     const p = this.m._grwave_hit_test(this.ctx, x, y) >> 2;

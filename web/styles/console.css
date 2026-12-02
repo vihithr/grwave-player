@@ -335,26 +335,76 @@ kbd {
 
 /* --------------------------------------------------------------- drop overlay */
 
+/* The whole page becomes one input plate: dark screen with a faint scan raster, a hairline frame with
+   heavy corner brackets, a centred readout and a tick scale. Hard edges, no blur, no rounded corners. */
 .drop {
   position: fixed;
   inset: 0;
   z-index: 10;
   display: grid;
-  place-items: center;
-  background: rgb(5 6 8 / 0.86);
+  place-items: stretch;
+  padding: clamp(10px, 3vmin, 28px);
+  background:
+    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.025) 0 1px, transparent 1px 3px),
+    rgb(2 3 4 / 0.9);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
+  font-family: var(--mono);
 }
 body.is-dragging .drop { opacity: 1; visibility: visible; }
 .drop-frame {
-  padding: 28px 40px;
-  border: 1px solid var(--accent);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(8px, 2vmin, 16px);
+  border: 1px solid var(--line);
+  outline: 1px solid rgb(var(--accent-rgb) / 0.35);
+  outline-offset: -6px;
   text-align: center;
   text-transform: uppercase;
 }
-.drop-title { margin: 0 0 6px; color: var(--accent); letter-spacing: 0.3em; }
-.drop-sub { margin: 0; color: var(--hud-dim); letter-spacing: 0.15em; }
+.drop-corner { position: absolute; width: clamp(18px, 5vmin, 44px); height: clamp(18px, 5vmin, 44px); border: 0 solid var(--accent); }
+.drop-corner.tl { left: -1px; top: -1px; border-left-width: 3px; border-top-width: 3px; }
+.drop-corner.tr { right: -1px; top: -1px; border-right-width: 3px; border-top-width: 3px; }
+.drop-corner.bl { left: -1px; bottom: -1px; border-left-width: 3px; border-bottom-width: 3px; }
+.drop-corner.br { right: -1px; bottom: -1px; border-right-width: 3px; border-bottom-width: 3px; }
+.drop-code { margin: 0; color: var(--hud-dim); letter-spacing: 0.3em; font-size: clamp(10px, 1.6vmin, 13px); }
+.drop-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(20px, 5.2vmin, 52px);
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  white-space: nowrap;
+}
+.drop-plus {
+  display: inline-grid;
+  place-items: center;
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 0.45em;
+  border: 2px solid var(--accent);
+  color: var(--accent);
+  line-height: 1;
+}
+.drop-sep { color: var(--accent); }
+.drop-scale {
+  width: min(70%, 640px);
+  height: 10px;
+  border-bottom: 1px solid var(--ink-dim);
+  background: repeating-linear-gradient(90deg, var(--ink-dim) 0 1px, transparent 1px 10%) bottom / 100% 10px no-repeat,
+    repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 2%) bottom / 100% 5px no-repeat;
+}
+.drop-sub { margin: 0; color: var(--hud-dim); letter-spacing: 0.15em; font-size: clamp(10px, 1.6vmin, 13px); }
+@media (max-width: 600px) {
+  .drop-title { font-size: 6.2vw; letter-spacing: 0.08em; }
+}
+
+.key-add { border-color: rgb(var(--accent-rgb) / 0.6); }
+.key-add .ico { color: var(--accent); }
 
 /* ------------------------------------------------------------------- sizes */
 

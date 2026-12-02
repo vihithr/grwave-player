@@ -153,8 +153,8 @@ GW_TEST(emf_blip_bearing_is_band_index_and_distance_is_value) {
         kSceneEmfSweep.build(dl, rig.f, rig.c);
         dl.end();
     }
-    // The disc centre is at body.cx, body.y + 0.47 * body.h (emf_sweep.cpp).
-    const float cx = rig.c.body.cx(), cy = rig.c.body.y + 0.47f * rig.c.body.h;
+    // The disc centre is at body.cx, body.y + 0.5 * body.h (emf_sweep.cpp).
+    const float cx = rig.c.body.cx(), cy = rig.c.body.y + 0.5f * rig.c.body.h;
     float d1 = -1.0f, d2 = -1.0f;
     bool bearing_ok = true;
     walk(dl, [&](int op, int slot, const float* a, int argc) {

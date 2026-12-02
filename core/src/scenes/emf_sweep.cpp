@@ -38,7 +38,11 @@ struct Ping {
     float bearing;   // radians
     float dist;      // 0..1 of the radius
     float age;
-    int live;
+    int live;        // the ring is still ringing out
+    int logged;      // the ping is in the log (cleared by a seek)
+    int no;          // running ping number
+    int bar;         // bar and beat it landed on (tempo locked), -1 when unlocked
+    int beat;
 };
 
 struct State {
@@ -93,7 +97,7 @@ void advance(State& s, const Frame& fr, const Features& ft, const kit::Music& mu
     if (mu.jumped) {   // seek: drop the phosphor and the pings, keep the sweep bearing
         for (auto& row : s.paint)
             for (Paint& p : row) p.t = -100.0f;
-        for (Ping& pg : s.ping) pg.live = 0;
+        for (Ping& pg : s.ping) pg.live = pg.logged = 0;
     }
     const float dt = mu.dt;
     s.locked = mu.locked ? 1 : 0;
@@ -137,6 +141,10 @@ void advance(State& s, const Frame& fr, const Features& ft, const kit::Music& mu
         pg.dist = unit(fr.bands[best]);
         pg.age = 0.0f;
         pg.live = 1;
+        pg.logged = 1;
+        pg.no = s.pings_total + 1;
+        pg.bar = mu.locked ? mu.bar : -1;
+        pg.beat = mu.beat_in_bar;
         s.ping_next = (s.ping_next + 1) % kPings;
         s.last_bearing_deg = pg.bearing * 360.0f / kTau;
         ++s.pings_total;
@@ -166,10 +174,11 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     const float enter = smooth01(c.cut_t);
     const float px = c.px > 0.0f ? c.px : snap(1.5f * u, hair);
     const float lp = snap(1.0f * u, hair);
-    const float cx = B.cx(), cy = B.y + 0.47f * B.h;
-    // The bearing labels sit 22 units outside the rim and the readout row below: keep both in the body.
-    const float r_max = maxf(8.0f * u, minf(cy - B.y, B.bottom() - cy - 20.0f * u) - 22.0f * u);
-    const float R = minf(r_max, B.h * (0.31f + 0.07f * k.r1 + 0.04f * k.r2 + 0.02f * k.surge)) * (0.6f + 0.4f * enter);
+    const float cx = B.cx(), cy = B.y + 0.5f * B.h;
+    // The bearing labels sit 22 units outside the rim: keep them in the body. The readouts live in the two
+    // side panels (contacts left, ping log right), so the disc takes the full window height.
+    const float r_max = maxf(8.0f * u, 0.5f * B.h - 22.0f * u);
+    const float R = minf(r_max, B.h * (0.36f + 0.07f * k.r1 + 0.04f * k.r2 + 0.02f * k.surge)) * (0.6f + 0.4f * enter);
     const float lw = maxf(hair, 1.0f * u);
     // phosphor colour: the data colour, handing over to the archetype accent at MANIFEST
     const int ph_slot = k.r2 > 0.5f ? k.acc(kAccent) : kSlotPrimary;
@@ -325,15 +334,16 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         dl.set_glow(0.0f);
     }
     // MANIFEST: strong returns carry the cap glyph
+    constexpr int kTop = 6;   // rows in the contact table
     int contacts = 0;
-    int top[4] = {-1, -1, -1, -1};
+    int top[kTop] = {-1, -1, -1, -1, -1, -1};
     for (int b = 0; b < kBandCount; ++b) {
         const Paint& p = latest(s, b);
         if (p.v < kStrong || s.t - p.t > rev * 1.05f) continue;
         ++contacts;
-        for (int j = 0; j < 4; ++j) {
+        for (int j = 0; j < kTop; ++j) {
             if (top[j] < 0 || p.v > latest(s, top[j]).v) {
-                for (int m = 3; m > j; --m) top[m] = top[m - 1];
+                for (int m = kTop - 1; m > j; --m) top[m] = top[m - 1];
                 top[j] = b;
                 break;
             }
@@ -367,52 +377,113 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         dl.arc(x, y, rr * 0.6f, 0.0f, kTau, hair);
         dl.set_glow(0.0f);
     }
-
-    // ---- contact table (right of the disc): the four strongest returns
+    // ---- side panels at HUD font size, balanced either side of the disc: the contact table (the six
+    // strongest returns of the last revolution) on the left, the ping log (the last six pings and the bar.beat
+    // they landed on) on the right. Each row carries a bar whose length is the return's range (value).
     {
-        // HUD-size font (readable at 1280 x 720); left-aligned past the bearing labels
-        const float tx = minf(B.right() - 8.0f * u - pixel_font::width("TRACK  BRG  RNG", px), cx + R + 30.0f * u);
-        float ty = cy - R * 0.6f;
-        k.color(dl, kSlotHudDim, 1.0f);
-        pixel_font::draw(dl, tx, ty, px, "TRACK  BRG  RNG", kAlignLeft, 1.0f, fr.text_sink);
-        ty += 7.0f * px + 5.0f * u;
-        k.color(dl, kSlotInkDim, 0.5f);
-        dl.line(tx, ty - 3.0f * u, tx + pixel_font::width("TRACK  BRG  RNG", px), ty - 3.0f * u, hair);
-        for (int j = 0; j < 4; ++j) {
+        const float rs = 7.0f * px + 5.0f * u;   // row step
+        const float gap = 34.0f * u;            // clear of the bearing labels
+        const float pad = 10.0f * u;
+        const float tw = pixel_font::width_n(16, px);
+        const float lx0 = B.x + pad, lpw = maxf(tw, cx - R - gap - lx0);
+        const float rx0 = cx + R + gap, rpw = maxf(tw, B.right() - pad - rx0);
+        const float barw0 = minf(64.0f * u, lpw - tw - 8.0f * u), barw1 = minf(64.0f * u, rpw - tw - 8.0f * u);
+        const float lx = lx0 + 0.5f * (lpw - tw - (barw0 > 6.0f * u ? barw0 + 8.0f * u : 0.0f));
+        const float rx = rx0 + 0.5f * (rpw - tw - (barw1 > 6.0f * u ? barw1 + 8.0f * u : 0.0f));
+        const float ty0 = kit::snap(cy - 0.5f * (11.0f * rs), hair);
+        const float bh = maxf(hair, kit::snap(3.0f * px, hair));
+        auto bar = [&](float x, float y, float w, float v, int slot, float a) {
+            if (w <= 6.0f * u) return;
+            k.color(dl, kSlotInkDim, 0.35f);
+            dl.rect(x, y + 2.0f * px, w, hair);
+            k.color(dl, slot, a);
+            dl.rect(x, y + 2.0f * px, maxf(hair, kit::snap(w * unit(v), hair)), bh);
+        };
+        auto head = [&](float x, float y, float w, const char* title, const char* cols) {
+            k.color(dl, kSlotHud, 1.0f);
+            pixel_font::draw(dl, x, y, px, title, kAlignLeft, 1.0f, fr.text_sink);
+            k.color(dl, kSlotHudDim, 1.0f);
+            pixel_font::draw(dl, x, y + rs, px, cols, kAlignLeft, 1.0f, fr.text_sink);
+            k.color(dl, kSlotInkDim, 0.6f);
+            dl.line(x, y + 2.0f * rs - 3.0f * u, x + w, y + 2.0f * rs - 3.0f * u, hair);
+        };
+        const int hot = k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotHud;
+        // contacts
+        head(lx, ty0, tw + maxf(0.0f, barw0 + 8.0f * u), "CONTACTS", "TRACK  BRG  RNG");
+        float ty = ty0 + 2.0f * rs;
+        for (int j = 0; j < kTop; ++j, ty += rs) {
             Line l;
             if (top[j] >= 0) {
+                const float v = latest(s, top[j]).v;
                 l.t.append("C");
                 l.t.append_uint(static_cast<unsigned>(j + 1), 1);
                 l.t.append("     ");
                 l.t.append_uint(static_cast<unsigned>(band_bearing(top[j]) * 360.0f / kTau), 3);
                 l.t.append("  ");
-                l.t.append_fixed2(latest(s, top[j]).v);
-                k.color(dl, j == 0 && k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotHud, 1.0f);
+                l.t.append_fixed2(v);
+                k.color(dl, j == 0 ? hot : kSlotHud, 1.0f);
+                pixel_font::draw(dl, lx, ty, px, l.str(), kAlignLeft, 1.0f, fr.text_sink);
+                bar(lx + tw + 8.0f * u, ty, barw0, v, j == 0 ? hot : ph_slot, j == 0 ? 1.0f : 0.8f);
             } else {
                 l.t.append("--     ---  ----");
                 k.color(dl, kSlotHudDim, 0.7f);
+                pixel_font::draw(dl, lx, ty, px, l.str(), kAlignLeft, 1.0f, fr.text_sink);
             }
-            pixel_font::draw(dl, tx, ty, px, l.str(), kAlignLeft, 1.0f, fr.text_sink);
-            ty += 7.0f * px + 4.0f * u;
         }
-    }
+        ty += 0.5f * rs;
+        Line c1;
+        c1.t.append("CONTACT ");
+        c1.t.append_uint(static_cast<unsigned>(contacts), 2);
+        k.color(dl, kSlotHud, 1.0f);
+        pixel_font::draw(dl, lx, ty, px, c1.str(), kAlignLeft, 1.0f, fr.text_sink);
+        Line c2;
+        c2.t.append("BEARING ");
+        c2.t.append_uint(static_cast<unsigned>(s.last_bearing_deg) % 360u, 3);
+        k.color(dl, kSlotHudDim, 1.0f);
+        pixel_font::draw(dl, lx, ty + rs, px, c2.str(), kAlignLeft, 1.0f, fr.text_sink);
 
-    // ---- readouts
-    const float ry = B.bottom() - 7.0f * px - 6.0f * u;
-    Line l;
-    l.t.append("CONTACT ");
-    l.t.append_uint(static_cast<unsigned>(contacts), 2);
-    l.t.append("  BEARING ");
-    l.t.append_uint(static_cast<unsigned>(s.last_bearing_deg) % 360u, 3);
-    k.color(dl, kSlotHud, 1.0f);
-    pixel_font::draw(dl, B.x + 8.0f * u, ry, px, l.str(), kAlignLeft, 1.0f, fr.text_sink);
-    Line r;
-    r.t.append("SWEEP ");
-    r.t.append_fixed2(s.rps);
-    r.t.append(s.locked ? " RPS 1/BAR  PINGS " : " RPS  PINGS ");
-    r.t.append_uint(static_cast<unsigned>(s.pings_total % 1000), 3);
-    k.color(dl, kSlotHudDim, 1.0f);
-    pixel_font::draw(dl, B.right() - 8.0f * u, ry, px, r.str(), kAlignRight, 1.0f, fr.text_sink);
+        // ping log, newest first
+        head(rx, ty0, tw + maxf(0.0f, barw1 + 8.0f * u), "PING LOG", "PING  BAR    BRG");
+        ty = ty0 + 2.0f * rs;
+        for (int j = 0; j < kTop; ++j, ty += rs) {
+            const Ping& pg = s.ping[(s.ping_next - 1 - j + 2 * kPings) % kPings];
+            Line l;
+            if (j < kPings && pg.logged) {
+                l.t.append_uint(static_cast<unsigned>(pg.no % 1000), 3);
+                l.t.append("   ");
+                if (pg.bar >= 0) {
+                    l.t.append_uint(static_cast<unsigned>(pg.bar) % 1000u, 3);
+                    l.t.append(".");
+                    l.t.append_uint(static_cast<unsigned>(pg.beat % 4 + 1), 1);
+                } else {
+                    l.t.append("---.-");
+                }
+                l.t.append("  ");
+                l.t.append_uint(static_cast<unsigned>(pg.bearing * 360.0f / kTau + 0.5f) % 360u, 3);
+                // the newest ping stays hot while its ring is still out
+                const bool ringing = j == 0 && pg.live;
+                k.color(dl, ringing ? hot : kSlotHud, ringing ? 1.0f : 0.85f);
+                pixel_font::draw(dl, rx, ty, px, l.str(), kAlignLeft, 1.0f, fr.text_sink);
+                bar(rx + tw + 8.0f * u, ty, barw1, pg.dist, ringing ? hot : ph_slot, ringing ? 1.0f : 0.7f);
+            } else {
+                l.t.append("---   ---.-  ---");
+                k.color(dl, kSlotHudDim, 0.7f);
+                pixel_font::draw(dl, rx, ty, px, l.str(), kAlignLeft, 1.0f, fr.text_sink);
+            }
+        }
+        ty += 0.5f * rs;
+        Line r1;
+        r1.t.append("SWEEP ");
+        r1.t.append_fixed2(s.rps);
+        r1.t.append(s.locked ? " RPS 1/BAR" : " RPS");
+        k.color(dl, kSlotHud, 1.0f);
+        pixel_font::draw(dl, rx, ty, px, r1.str(), kAlignLeft, 1.0f, fr.text_sink);
+        Line r2;
+        r2.t.append("PINGS ");
+        r2.t.append_uint(static_cast<unsigned>(s.pings_total % 1000), 3);
+        k.color(dl, kSlotHudDim, 1.0f);
+        pixel_font::draw(dl, rx, ty + rs, px, r2.str(), kAlignLeft, 1.0f, fr.text_sink);
+    }
 }
 
 }  // namespace

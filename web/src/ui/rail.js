@@ -87,6 +87,10 @@ export class Rail {
 
   openDrawer() {
     if (this.open) return;
+    // Where focus goes back on close: the element that had it (the LIST button when it was clicked),
+    // else the face canvas, so Enter after Esc plays instead of re-opening the drawer (QA #15).
+    const a = this.doc.activeElement;
+    this._returnTo = a && a !== this.doc.body && a !== this.doc.documentElement ? a : this.doc.getElementById('face');
     this.open = true;
     this.drawer.hidden = false;
     this.chassis.dataset.drawer = 'open';
@@ -96,7 +100,7 @@ export class Rail {
     if (target && target.focus) target.focus();
   }
 
-  /** @param {boolean} [restoreFocus] return focus to the LIST button (default true) */
+  /** @param {boolean} [restoreFocus] return focus to where it was before the drawer opened (default true) */
   closeDrawer(restoreFocus = true) {
     if (!this.open) return;
     const hadFocus = this.drawer.contains(this.doc.activeElement);
@@ -104,7 +108,11 @@ export class Rail {
     this.drawer.hidden = true;
     this.chassis.dataset.drawer = 'closed';
     this.btnList.setAttribute('aria-expanded', 'false');
-    if (restoreFocus || hadFocus) this.btnList.focus();
+    if (restoreFocus || hadFocus) {
+      const t = this._returnTo && this._returnTo.isConnected && !this.drawer.contains(this._returnTo) ? this._returnTo : this.btnList;
+      if (t && t.focus) t.focus();
+    }
+    this._returnTo = null;
     this.wake();
   }
 

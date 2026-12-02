@@ -127,28 +127,27 @@ DECK / SONO / TRACK / SINK / DIVE / RING / SHUTTER / LOOM / RELAY painters. Drop
 everything from the recreated game screen, its draw buffer, palettes, atlases and fonts, and
 POLY / WARP / MOIRE / RASTER / TORUS.
 
-**The 15 stage-window scenes:**
+**The stage-window scenes (Revision 2, final wave).** Wave 3 ported fifteen. The owner then
+ruled "heuristic, not clone": the five weakest by the QA ranking (HEX DUMP from TRACK, DESCENT
+from SINK, LISSAJOUS from the RING centre XY, WEAVE from LOOM, CONTACTS from RELAY) were cut
+because they restated the face or copied a prior composition one-to-one. The ten that stay were
+renumbered and each was redesigned to answer a measure the face does not show:
 
-| # | Scene | Origin |
-|---|-------|--------|
-| 1 | TELEMETRY | GRʷAVE + CROSS |
-| 2 | CANDLE CIRCLE | GRʷAVE + RING radial / progress arc |
-| 3 | PROCESSION | GRʷAVE |
-| 4 | POLYGRAPH | GRʷAVE |
-| 5 | EMF SWEEP | GRʷAVE |
-| 6 | GATE | GRʷAVE |
-| 7 | EVP RECORDER | DECK (reels, 7-seg clock) |
-| 8 | SPECTRAL RECORD | SONO (waterfall, −2/−4/−6 s marks) |
-| 9 | HEX DUMP | TRACK |
-| 10 | DESCENT | SINK |
-| 11 | CROSSING | DIVE |
-| 12 | LISSAJOUS | RING centre XY |
-| 13 | SHUTTER | SHUTTER |
-| 14 | WEAVE | LOOM |
-| 15 | CONTACTS | RELAY |
+| Code | Scene | Origin | Answers (not on the face) |
+|------|-------|--------|---------------------------|
+| S-01 | TELEMETRY | GRʷAVE + CROSS | X/Y phase, dual scope, punch (crest) gauge, correlation history |
+| S-02 | CANDLE CIRCLE | GRʷAVE + RING radial / progress arc | downbeat duck/flare, long-term level (wax), pan (smoke) |
+| S-03 | PROCESSION | GRʷAVE | onsets as marchers, count kept across scene switches |
+| S-04 | POLYGRAPH | GRʷAVE | low/mid/high/onset pen traces over time, anomaly stamps |
+| S-05 | EMF SWEEP | GRʷAVE | bar clock (one revolution per bar), contacts on hits, ping log by bar.beat |
+| S-06 | GATE | GRʷAVE | L and R streams merging with correlation, tail decay |
+| S-07 | EVP RECORDER | DECK (reels), redesigned | take count, EVP marks, tape tension |
+| S-08 | SPECTRAL RECORD | SONO (−2/−4/−6 s marks), redesigned | six seconds of spectrum history with beat ticks |
+| S-09 | CROSSING | DIVE, redesigned | waveform echoes one gate-period back |
+| S-10 | SHUTTER | SHUTTER, redesigned | per-channel envelopes, stereo width, regional change |
 
 QUIET becomes an activation cap flag, not a scene.
 
 **Order:** (1) features + resets, (2) the face, (3) clock and history helpers + EVP RECORDER and
-SPECTRAL RECORD, (4) beat answers in the six Phase 2b scenes, (5) the other seven inherited scenes.
-If time runs short, step 5 is cut first; steps 1–4 are the submission.
+SPECTRAL RECORD, (4) beat answers in the six Phase 2b scenes, (5) the other inherited scenes
+(final wave: two kept, CROSSING and SHUTTER; five cut, see the table above).

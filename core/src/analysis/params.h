@@ -92,6 +92,24 @@ struct ActivationParams {
     float reveal_s = 0.35f;          // reveal_k easing
     float flash_s = 0.12f;           // flash length at surge rise
     float flash_gap_s = 0.34f;       // minimum gap between flashes (<= 3 per second)
+
+    // ---- Song lifecycle (Phase 2c final wave): the whole-track overview sets the SCALE of the track's loudness.
+    // The overview's peak envelope (dB, causal mean over profile_window_s) is read at the playhead and mapped through
+    // the track's own percentiles to a drive value: quietest passages -> DORMANT, intro / verse -> AWAKE, chorus /
+    // drop -> MANIFEST, the loudest sustained section (above profile_top_pct) -> the POSSESSED route. Nothing ahead of
+    // the playhead is read. Without an overview (live input, decode pending) or on flat dynamics the drive is unchanged.
+    float profile_mix = 0.80f;       // weight of the profile level in the drive (the live drive keeps the rest)
+    float profile_window_s = 1.5f;   // causal smoothing of the peak envelope
+    float profile_lo_pct = 0.20f;    // percentile mapped to profile_lo_a (the DORMANT / AWAKE edge)
+    float profile_mid_pct = 0.55f;   // percentile mapped to profile_mid_a (the AWAKE / MANIFEST edge)
+    float profile_top_pct = 0.92f;   // percentile mapped to profile_top_a: above it the track is at its loudest
+    float profile_lo_a = 0.14f;
+    float profile_mid_a = 0.38f;
+    float profile_top_a = 0.72f;
+    float profile_top_hold_s = 4.0f; // the loudest-section flag is held this long after the level drops below it
+    float profile_fall_scale = 0.6f; // fall_s is scaled by this while a profile is active
+    float profile_range_lo_db = 3.5f;     // percentile 10..95 spread below which the profile is ignored (flat dynamics)
+    float profile_range_span_db = 2.0f;   // ... and above which it counts fully
 };
 
 // Contest Director (Phase 2 design §4).
@@ -117,7 +135,7 @@ struct ShowParams {
     float relock_s = 0.9f;          // play again after SIGNAL LOST
     float lost_s = 3.2f;            // SIGNAL LOST hold when nothing plays next
     float lost_min_s = 1.4f;        // shown at least this long even when the next track starts
-    float cut_s = 0.7f;             // scene-enter progress (SceneCtx::cut_t) after a cut
+    float cut_s = 0.33f;            // scene-enter progress (SceneCtx::cut_t) after a cut
     float card_s = 1.8f;            // scene title card after a cut
     float end_window_s = 1.5f;      // reset within this long of the track end = natural end
 };

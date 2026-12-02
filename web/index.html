@@ -17,7 +17,7 @@
 
     <!-- The stage: one canvas. The core draws the 960x540 show, HUD included; the painter letterboxes it. -->
     <section class="stage" id="stage" aria-label="Stage">
-      <canvas id="face" role="group" tabindex="0" aria-label="Player face: track list, overview, spectrum and channel levels. Click a track to play it, click the overview to seek. Enter plays the current track."></canvas>
+      <canvas id="face" role="group" tabindex="0" aria-label="Player face: track list, overview, spectrum and channel levels. Click a track to play it, click the overview to seek, click + SUMMON to add music. Enter plays the current track."></canvas>
     </section>
 
     <noscript><p class="noscript">GRʷAVE needs JavaScript to summon sound.</p></noscript>
@@ -33,6 +33,7 @@
         <symbol id="i-next" viewBox="0 0 24 24"><path d="M16.4 5H19v14h-2.6zM5 5l10.2 7L5 19z"/></symbol>
         <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/></symbol>
         <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h16v2H4zM4 11h16v2H4zM4 16h10v2H4z"/></symbol>
+        <symbol id="i-add" viewBox="0 0 24 24"><path d="M10.8 4h2.4v6.8H20v2.4h-6.8V20h-2.4v-6.8H4v-2.4h6.8z"/></symbol>
       </defs>
     </svg>
 
@@ -79,6 +80,7 @@
           <button type="button" class="key toggle" id="btn-contest" aria-pressed="false" aria-label="Contest Mode: archetypes take turns" title="Contest Mode: archetypes take turns (C)">CONTEST</button>
           <button type="button" class="key toggle" id="btn-show" aria-pressed="false" aria-label="Show Mode: scenes take turns" title="Show Mode: scenes take turns" hidden>SHOW</button>
           <button type="button" class="key toggle" id="btn-list" aria-expanded="false" aria-controls="drawer" aria-label="Playlist" title="Playlist (L)"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg><span>LIST</span> <span class="count" id="count" aria-hidden="true"></span></button>
+          <button type="button" class="key key-add" id="btn-add" aria-label="Add music" title="Add music: choose audio files, or drop them anywhere"><svg class="ico" aria-hidden="true"><use href="#i-add"/></svg><span>ADD</span></button>
         </div>
 
         <p class="status" id="face-note" role="status">Waking the instrument…</p>
@@ -110,10 +112,14 @@
     </aside>
   </main>
 
+  <!-- Drag-and-drop overlay: a full-stage telemetry plate in the face's own grammar (shown while files hover). -->
   <div class="drop" id="drop" aria-hidden="true">
     <div class="drop-frame">
-      <p class="drop-title">Release to summon</p>
-      <p class="drop-sub">Drop audio files anywhere</p>
+      <span class="drop-corner tl"></span><span class="drop-corner tr"></span><span class="drop-corner bl"></span><span class="drop-corner br"></span>
+      <p class="drop-code">IMPORT // CH-IN</p>
+      <p class="drop-title"><span class="drop-plus" aria-hidden="true">+</span>SUMMON <span class="drop-sep">//</span> DROP AUDIO</p>
+      <div class="drop-scale" aria-hidden="true"></div>
+      <p class="drop-sub">RELEASE TO ADD · MP3 WAV FLAC OGG OPUS M4A</p>
     </div>
   </div>
 

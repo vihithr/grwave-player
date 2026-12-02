@@ -1,6 +1,7 @@
 // C ABI implementation. Owns grwave_ctx; all allocation happens in grwave_create.
 #include "grwave/grwave.h"
 
+#include <algorithm>
 #include <new>
 
 #include "context.h"
@@ -94,7 +95,7 @@ void build_stage(grwave_ctx* ctx, const Frame& f, float dt) {
     if (!stage::replaces_scene(sh) && scene.build) {
         // Scene state advances once per frame: when the stage builds the scene twice (wipe or
         // crossfade), only one build gets dt, the other gets 0.
-        SceneCtx sc{body, g.u, dt, cur, sh.cut_t, ctx->scene_mem(), body, g.px};
+        SceneCtx sc{body, stage::scene_u(g), dt, cur, sh.cut_t, ctx->scene_mem(), body, stage::scene_px(g)};
         const bool wiping = stg.transition_t < 1.0f && stg.prev != stg.archetype;
         const float t = clamp01(stg.transition_t);
         if (wiping && f.reduced_motion) {   // crossfade, no motion
@@ -268,6 +269,22 @@ void grwave_frame(grwave_ctx* ctx, float dt, int state) {
     const float* r = ctx->input[1].data();
 
     ctx->time_s += dt;
+    // ---- L block (seek): a jump of the playhead clears the bands, peak holds, scope traces, afterimages and
+    // level dials BEFORE this frame is analysed, so nothing from the old passage survives a seek into silence.
+    // The scene / face clocks and the activation state keep running. Mirrors grwave_reset().
+    const bool seek_now = ctx->features.detect_jump(state == 1, ctx->position_s);
+    if (seek_now) {
+        ctx->ballistics.reset();
+        ctx->scope.reset();
+        ctx->afterimage.reset();
+        for (float& t : ctx->targets) t = 0.0f;
+        ctx->raw = RawLevels{};
+    }
+    // The host's analyser window still holds the old passage for ~46 ms: feed silence for 0.1 s after the seek.
+    if (seek_now || ctx->features.seek_hold()) {
+        for (auto& ch : ctx->input) std::fill(ch.begin(), ch.end(), 0.0f);
+    }
+    // ---- end L block
     ctx->analyzer.analyze(l, r, silent, p, ctx->targets);
     measure_levels(l, r, ctx->window, silent, p.level_db_floor, ctx->raw);
     ctx->ballistics.step(ctx->targets, ctx->raw, dt, p);
@@ -282,7 +299,8 @@ void grwave_frame(grwave_ctx* ctx, float dt, int state) {
     ctx->features.step(ctx->ballistics.bands(), lv, l, r, ctx->window, ctx->analyzer.edges_hz(), dt, playing, ctx->feat,
                        ctx->position_s);
     if (state == 0) ctx->activation.reset();   // stopped: snap to DORMANT, clear every envelope
-    else ctx->activation.step(ctx->ballistics.bands(), lv, dt, playing, p.reduced_motion, p.act, ctx->feat.phrase_lift);
+    else ctx->activation.step(ctx->ballistics.bands(), lv, dt, playing, p.reduced_motion, p.act, ctx->feat.phrase_lift,
+                              ctx->position_s, ctx->duration_s);
     // ---- end P-B block
     const ActivationOut& ao = ctx->activation.out();
     ctx->contest.step(dt, ao.onset, ao.energy, playing, p.reduced_motion, p.contest);
@@ -380,6 +398,7 @@ void grwave_set_overview(grwave_ctx* ctx, int points) {
     }
     ctx->overview_points = points;
     face::overview_range(ctx->overview, points, &ctx->ov_lo_db, &ctx->ov_hi_db);
+    ctx->activation.set_profile(ctx->overview, points, ctx->duration_s);   // L: song lifecycle scale (activation.h)
 }
 
 char* grwave_playlist_buffer(grwave_ctx* ctx) { return ctx ? ctx->playlist : nullptr; }
@@ -405,6 +424,11 @@ void grwave_playlist_page(grwave_ctx* ctx, int delta) {
     const int pages = face::page_count(ctx->pl_count);
     int p = ctx->pl_page + (delta > 0 ? 1 : (delta < 0 ? -1 : 0));
     ctx->pl_page = p < 0 ? 0 : (p >= pages ? pages - 1 : p);
+}
+
+void grwave_playlist_show(grwave_ctx* ctx, int index) {
+    if (!ctx || index < 0 || index >= ctx->pl_count) return;
+    ctx->pl_page = index / face::kListPage;
 }
 
 const float* grwave_debug_features(grwave_ctx* ctx) {

@@ -1,4 +1,4 @@
-// Phase 2c wave 3 scene tests (N): HEX DUMP, DESCENT, CROSSING in the face's stage window.
+// Phase 2c wave 3 scene tests (N): S-09 CROSSING in the face's stage window (HEX DUMP and DESCENT were cut).
 // Capacity at 2560x1440 for every archetype and state, body containment, freeze on pause, clear on a seek,
 // and one value-mapping test per scene (data never lies).
 #include <cmath>
@@ -17,7 +17,7 @@ namespace {
 
 alignas(16) unsigned char w3a_mem[kSceneMemBytes];
 
-const Scene* const kW3a[3] = {&kSceneHexDump, &kSceneDescent, &kSceneCrossing};
+const Scene* const kW3a[1] = {&kSceneCrossing};
 
 struct W3aRig {
     float bands[kBandCount] = {};
@@ -179,16 +179,6 @@ void w3a_fresh(const Scene& sc) {
     sc.reset(w3a_mem);
 }
 
-// Horizontal half-extent around cx of all polylines drawn in the given slots.
-float poly_extent(const DrawList& dl, int s0, int s1, float cx) {
-    float e = 0.0f;
-    w3a_walk(dl, [&](int op, int slot, const float* a, int argc) {
-        if (op != kOpPolyline || (slot != s0 && slot != s1)) return;
-        for (int j = 2; j + 1 < argc; j += 2) e = std::fmax(e, std::fabs(a[j] - cx));
-    });
-    return e;
-}
-
 // Polylines of exactly n points (CROSSING traces) and the widest one's half-width.
 int traces(const DrawList& dl, int n, float cx, float* widest) {
     int count = 0;
@@ -216,7 +206,7 @@ void run(W3aRig& rig, DrawList& dl, const Scene& sc, int frames, bool lock, floa
 GW_TEST(scenes_w3a_capacity_at_2560x1440_every_archetype_and_state) {
     DrawList dl(kDrawListCapacity, kStringCapacity);
     W3aRig rig(2560.0f, 1440.0f, 1.0f);
-    for (int i = 8; i < 11; ++i) GW_CHECK_MSG(!scene_is_pending(i), "%s still a placeholder", scene_at(i).code);
+    for (int i = 8; i < 9; ++i) GW_CHECK_MSG(!scene_is_pending(i), "%s still a placeholder", scene_at(i).code);
     for (const Scene* sc : kW3a) {
         for (int arch = 0; arch < kArchetypeCount; ++arch) {
             for (int st = 0; st < 4; ++st) {
@@ -294,38 +284,6 @@ GW_TEST(scenes_w3a_freeze_when_paused) {
 
 GW_TEST(scenes_w3a_jumped_clears_histories) {
     DrawList dl(kDrawListCapacity, kStringCapacity);
-    {   // HEX DUMP: the wall empties
-        W3aRig rig(1280.0f, 720.0f, 1.0f);
-        w3a_fresh(kSceneHexDump);
-        rig.set_state(0, 0);
-        run(rig, dl, kSceneHexDump, 60 * 3, false);
-        const char* t = rig.texts(dl, kSceneHexDump);
-        GW_CHECK_MSG(std::strstr(t, "HIST 0.0 S") == nullptr, "%s", t);
-        rig.ft.jumped = true;
-        rig.c.dt = 0.0f;
-        t = rig.texts(dl, kSceneHexDump);
-        GW_CHECK_MSG(std::strstr(t, "HIST 0.0 S") != nullptr, "%s", t);
-    }
-    {   // DESCENT: a loud past no longer widens the coils once the shaft is cleared
-        W3aRig rig(1280.0f, 720.0f, 1.0f);
-        w3a_fresh(kSceneDescent);
-        rig.set_state(0, 0);
-        for (int i = 0; i < 60 * 3; ++i) {
-            rig.music(static_cast<float>(i) / 60.0f, false);
-            rig.ft.env_l = rig.ft.env_r = 1.0f;
-            rig.frame(dl, kSceneDescent);
-        }
-        rig.ft.env_l = rig.ft.env_r = 0.0f;
-        rig.levels[0] = rig.levels[1] = 0.0f;
-        rig.c.dt = 0.0f;
-        rig.frame(dl, kSceneDescent);
-        const float cx = rig.c.body.cx();
-        const float before = poly_extent(dl, kSlotPrimary, kSlotSecondary, cx);
-        rig.ft.jumped = true;
-        rig.frame(dl, kSceneDescent);
-        const float after = poly_extent(dl, kSlotPrimary, kSlotSecondary, cx);
-        GW_CHECK_MSG(after < before - 8.0f * rig.c.u, "extent %.1f -> %.1f", before, after);
-    }
     {   // CROSSING: only the nearest (live) trace survives, the echoes are gone
         W3aRig rig(1280.0f, 720.0f, 1.0f);
         w3a_fresh(kSceneCrossing);
@@ -340,46 +298,6 @@ GW_TEST(scenes_w3a_jumped_clears_histories) {
         GW_CHECK_MSG(n1 == 1, "%d traces after the seek", n1);
         GW_CHECK_MSG(std::strstr(t, "ECHO 0") != nullptr, "%s", t);
     }
-}
-
-// HEX DUMP: a channel at 0.5 prints 0x80 and nothing else; locked downbeats carry the bar number.
-GW_TEST(scenes_w3a_hex_dump_prints_channel_values_and_bars) {
-    DrawList dl(kDrawListCapacity, kStringCapacity);
-    W3aRig rig(1280.0f, 720.0f, 1.0f);
-    w3a_fresh(kSceneHexDump);
-    rig.set_state(1, 1);
-    for (int i = 0; i < 60; ++i) {
-        rig.music(static_cast<float>(i) / 60.0f, false);
-        for (int b = 0; b < kBandCount; ++b) rig.bands[b] = (b >= 12 && b <= 17) ? 0.5f : 0.0f;
-        rig.frame(dl, kSceneHexDump);
-    }
-    const char* t = rig.texts(dl, kSceneHexDump);
-    GW_CHECK_MSG(std::strstr(t, "\n80\n") != nullptr, "%s", t);
-    GW_CHECK_MSG(std::strstr(t, "\nFF\n") == nullptr && std::strstr(t, "\n7F\n") == nullptr, "%s", t);
-    w3a_fresh(kSceneHexDump);
-    run(rig, dl, kSceneHexDump, 270, true);   // the bar-2 downbeat (4.0 s) is ~6 rows behind the playhead
-    t = rig.texts(dl, kSceneHexDump);
-    GW_CHECK_MSG(std::strstr(t, "\n002\n") != nullptr, "%s", t);
-}
-
-// DESCENT: wide stereo (corr -1) opens the two shafts further apart than mono (corr 1).
-GW_TEST(scenes_w3a_descent_shafts_open_with_one_minus_corr) {
-    DrawList dl(kDrawListCapacity, kStringCapacity);
-    float ext[2] = {0.0f, 0.0f};
-    for (int w = 0; w < 2; ++w) {
-        W3aRig rig(1280.0f, 720.0f, 1.0f);
-        w3a_fresh(kSceneDescent);
-        rig.set_state(0, 0);
-        for (int i = 0; i < 60 * 2; ++i) {
-            rig.music(static_cast<float>(i) / 60.0f, false);
-            rig.ft.corr = w ? -1.0f : 1.0f;
-            rig.frame(dl, kSceneDescent);
-        }
-        ext[w] = poly_extent(dl, kSlotPrimary, kSlotSecondary, rig.c.body.cx());
-        const char* t = rig.texts(dl, kSceneDescent);
-        GW_CHECK_MSG(std::strstr(t, w ? "OPEN 100%" : "OPEN 00%") != nullptr, "%s", t);
-    }
-    GW_CHECK_MSG(ext[1] > ext[0] + 30.0f, "mono %.1f wide %.1f", ext[0], ext[1]);
 }
 
 // CROSSING: the nearest gate reads the live waveform: a positive signal pulls its trace in, a negative one out.

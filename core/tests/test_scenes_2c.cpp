@@ -276,11 +276,12 @@ GW_TEST(scenes_2c_freeze_when_paused) {
     }
 }
 
-// A seek clears the trails: the history readouts restart, marchers leave, the paper is blank.
+// A seek clears the trails: the history readouts restart, the paper is blank. PROCESSION is a function of the
+// track position (final wave): after a seek to 30 s, unlocked, the parade is re-placed with 30 / 1.5 = 20 marchers.
 GW_TEST(scenes_2c_jumped_clears_trails) {
     DrawList dl(kDrawListCapacity, kStringCapacity);
     struct Expect { const Scene* sc; const char* text; };
-    const Expect ex[3] = {{&kSceneSpectralRecord, "RECORD 0.0 S"}, {&kSceneProcession, "MARCHERS 00"},
+    const Expect ex[3] = {{&kSceneSpectralRecord, "RECORD 0.0 S"}, {&kSceneProcession, "MARCHERS 20"},
                           {&kScenePolygraph, "ANOMALIES"}};
     for (const Expect& e : ex) {
         Rig rig(1280.0f, 720.0f, 1.0f);

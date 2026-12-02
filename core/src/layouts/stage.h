@@ -17,6 +17,35 @@ namespace stage {
 constexpr float kW = 960.0f;
 constexpr float kH = 540.0f;
 
+// The face's rectangles in stage units. Landscape is the 960 x 540 face; a narrow portrait viewport
+// (a phone held upright) gets a 480-unit-wide stacked face instead (header, window, L/R bar, spectrum,
+// overview, telemetry bay, one-column track list), so the type is about twice as large.
+struct FaceRects {
+    float w = kW, h = kH;   // logical stage size
+    Rect header{0.0f, 0.0f, 960.0f, 24.0f};
+    Rect rail_top{92.0f, 24.0f, 776.0f, 6.0f};
+    Rect wing_l{10.0f, 32.0f, 74.0f, 410.0f};
+    Rect wing_r{876.0f, 32.0f, 74.0f, 410.0f};
+    float wing_label_h = 14.0f;
+    Rect tab{92.0f, 32.0f, 776.0f, 13.0f};
+    Rect window{92.0f, 45.0f, 776.0f, 303.0f};
+    Rect strip{92.0f, 352.0f, 776.0f, 90.0f};
+    Rect plot{96.0f, 355.0f, 768.0f, 62.0f};
+    Rect rail_bottom{92.0f, 444.0f, 776.0f, 5.0f};
+    Rect footer{0.0f, 450.0f, 960.0f, 90.0f};
+    float now_y = 454.0f;
+    Rect overview{12.0f, 468.0f, 688.0f, 24.0f};
+    Rect list{12.0f, 497.0f, 688.0f, 37.0f};
+    Rect bay{712.0f, 453.0f, 238.0f, 83.0f};
+    int list_cols = 3, list_rows = 2;   // cols * rows is always face::kListPage
+    bool portrait = false;              // wings are one horizontal L/R bar (wing_l = the bar, wing_r unused)
+};
+
+constexpr FaceRects kLandscape{};
+
+// Stacked portrait face for a logical height h_avail (>= 760): the window takes the spare height.
+FaceRects portrait_rects(float h_avail);
+
 struct Geo {
     Rect vp;          // whole viewport, CSS px
     Rect st;          // the stage, CSS px (letterboxed inside vp)
@@ -27,6 +56,7 @@ struct Geo {
     float px_mark = 2.0f;  // GRʷAVE mark
     float px_big = 2.0f;   // boot / lost words, cut card
     bool valid = false;
+    FaceRects lay{};       // face layout in stage units (landscape unless fit() chose portrait)
 
     float snap(float v) const;                         // to the device-pixel grid
     float sx(float x) const { return st.x + x * u; }   // stage units -> CSS px
@@ -38,6 +68,11 @@ Geo fit(Rect vp, float dpr);
 
 // Scene body in CSS px: the face's stage window (fixed in every state; scenes never draw outside it).
 Rect body(const Geo& g);
+
+// Scene scale: scenes are laid out for the 776-unit landscape window. In portrait the window is
+// narrower, so the scene gets a smaller unit (and font pixel) that keeps its layout intact.
+float scene_u(const Geo& g);
+float scene_px(const Geo& g);
 
 // Letterbox, stage screen and the DORMANT window graticule. Drawn before the face and the scene.
 void backdrop(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, Rect body, const forms::Look& k);

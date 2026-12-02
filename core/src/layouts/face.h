@@ -20,21 +20,22 @@ namespace grwave {
 namespace face {
 
 // ---- geometry (stage units, 960 x 540) --------------------------------------------------------------
-constexpr Rect kHeader{0.0f, 0.0f, 960.0f, 24.0f};
-constexpr Rect kRailTop{92.0f, 24.0f, 776.0f, 6.0f};
-constexpr Rect kWingL{10.0f, 32.0f, 74.0f, 410.0f};
-constexpr Rect kWingR{876.0f, 32.0f, 74.0f, 410.0f};
-constexpr float kWingLabelH = 14.0f;             // label row at the top of each wing
-constexpr Rect kTab{92.0f, 32.0f, 776.0f, 13.0f};   // window title tab (scene, mode)
-constexpr Rect kWindow{92.0f, 45.0f, 776.0f, 303.0f};   // the scene body: scenes draw only here
-constexpr Rect kStrip{92.0f, 352.0f, 776.0f, 90.0f};
-constexpr Rect kPlot{96.0f, 355.0f, 768.0f, 62.0f};     // spectrum bars; baseline = bottom
-constexpr Rect kRailBottom{92.0f, 444.0f, 776.0f, 5.0f};
-constexpr Rect kFooter{0.0f, 450.0f, 960.0f, 90.0f};
-constexpr float kNowY = 454.0f;                   // top of the NOW PLAYING line
-constexpr Rect kOverview{12.0f, 468.0f, 688.0f, 24.0f};
-constexpr Rect kList{12.0f, 497.0f, 688.0f, 37.0f};    // two rows of track cells
-constexpr Rect kBay{712.0f, 453.0f, 238.0f, 83.0f};    // telemetry bay
+// Landscape face (stage::kLandscape). The drawing code reads the active layout from stage::Geo::lay.
+constexpr Rect kHeader = stage::kLandscape.header;
+constexpr Rect kRailTop = stage::kLandscape.rail_top;
+constexpr Rect kWingL = stage::kLandscape.wing_l;
+constexpr Rect kWingR = stage::kLandscape.wing_r;
+constexpr float kWingLabelH = stage::kLandscape.wing_label_h;   // label row at the top of each wing
+constexpr Rect kTab = stage::kLandscape.tab;                    // window title tab (scene, mode)
+constexpr Rect kWindow = stage::kLandscape.window;              // the scene body: scenes draw only here
+constexpr Rect kStrip = stage::kLandscape.strip;
+constexpr Rect kPlot = stage::kLandscape.plot;                  // spectrum bars; baseline = bottom
+constexpr Rect kRailBottom = stage::kLandscape.rail_bottom;
+constexpr Rect kFooter = stage::kLandscape.footer;
+constexpr float kNowY = stage::kLandscape.now_y;                // top of the NOW PLAYING line
+constexpr Rect kOverview = stage::kLandscape.overview;
+constexpr Rect kList = stage::kLandscape.list;                  // two rows of track cells
+constexpr Rect kBay = stage::kLandscape.bay;                    // telemetry bay
 
 constexpr int kListCols = 3;   // three wide cells per row: a title reads to ~22 characters
 constexpr int kListRows = 2;
@@ -94,7 +95,8 @@ Rect window(const stage::Geo& g);
 void draw(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowOut& sh, const Scene& scene,
           const forms::Look& k, const State& st, const Data& d);
 
-// Canvas click mapping. kind: 0 none, 1 track (index), 2 seek (t 0..1), 3 page (index = delta +-1).
+// Canvas click mapping. kind: 0 none, 1 track (index), 2 seek (t 0..1), 3 page (index = delta +-1),
+// 4 add (the + SUMMON cell: the host opens its file picker).
 struct Hit {
     int kind = 0;
     int index = -1;

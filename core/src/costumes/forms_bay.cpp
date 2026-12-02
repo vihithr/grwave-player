@@ -65,12 +65,13 @@ void bay(DrawList& dl, const Look& k, Rect b, float u, const BayIn& in) {
     }
     const float clock_r = x - gap;
     for (int pass = 0; pass < 2; ++pass) {   // ghost segments, then lit ones
-        if (pass == 0) k.color(dl, kSlotGrid, 0.9f);
+        // unlit segments at 10 % of the lit ink, so "00:28" never reads as "88:28" (QA #6)
+        if (pass == 0) k.color(dl, kSlotInk, 0.10f);
         else k.color(dl, kSlotInk, 0.97f);
         for (int i = 0; i < nd; ++i) shapes::seven_seg(dl, xs[i], dy, dw, dh, t, digits[i], pass == 1);
     }
     const bool colon_on = !in.playing || std::fmod(secs, 1.0f) < 0.5f;
-    k.color(dl, colon_on ? kSlotInk : kSlotGrid, colon_on ? 0.97f : 0.9f);
+    k.color(dl, kSlotInk, colon_on ? 0.97f : 0.10f);
     const float cx = xs[colon_at] - gap - cw + 0.5f * (cw - t);
     dl.rect(cx, dy + 0.3f * dh - 0.5f * t, t, t);
     dl.rect(cx, dy + 0.7f * dh - 0.5f * t, t, t);
@@ -90,7 +91,8 @@ void bay(DrawList& dl, const Look& k, Rect b, float u, const BayIn& in) {
     if (bx1 - bx0 < 12.0f * u) return;
     const float bw = bx1 - bx0;
     const float bh = maxf(hair * 3.0f, snap_dev(4.0f * u, hair));
-    const float row = snap_dev(maxf(th + 3.0f * u, 11.0f * u), hair);
+    // six rows (LO MD HI COR PAN CLP) always end inside the bay, whatever the font rounding (QA #19)
+    const float row = snap_dev(minf(maxf(th + 3.0f * u, 11.0f * u), (b.h - th - 4.0f * u - 2.0f * u) / 5.0f), hair);
     const char* tag[3] = {"LO", "MD", "HI"};
     const float val[3] = {unit(in.lo), unit(in.md), unit(in.hi)};
     const int slot[3] = {kSlotPrimary, kSlotSecondary, kSlotInk};

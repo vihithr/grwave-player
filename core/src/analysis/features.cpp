@@ -56,6 +56,10 @@ constexpr float kLiftFastS = 2.0f;
 constexpr float kLiftSlowS = 6.0f;
 constexpr float kLiftSpanDb = 3.0f;      // +-3 dB between the 2 s and 6 s loudness = full lift / drop
 constexpr float kPi = 3.14159265358979f;
+constexpr double kKickLpHz = 150.0;      // fast kick path low pass
+constexpr float kSeekHoldS = 0.1f;       // after a seek the host's analyser window still holds the old passage
+constexpr float kKickAbs = 0.012f;       // smallest low-passed rms (about -38 dBFS) the steep-ratio rule reacts to
+constexpr float kKickRef = 0.02f;        // smallest rise (linear amplitude) a kick is scaled against
 
 }  // namespace
 
@@ -98,6 +102,63 @@ void FeatureExtractor::set_sample_rate(int sr) {
         hpf_.a1 = 2.0 * (K * K - 1.0) / a0;
         hpf_.a2 = (1.0 - K / Q + K * K) / a0;
     }
+    {   // fast kick path: 2nd-order Butterworth low pass
+        const double w0 = 2.0 * kPi * kKickLpHz / fs, c = std::cos(w0), al = std::sin(w0) / (2.0 * 0.7071067811865476);
+        const double a0 = 1.0 + al;
+        kick_lp_.b0 = (1.0 - c) * 0.5 / a0;
+        kick_lp_.b1 = (1.0 - c) / a0;
+        kick_lp_.b2 = kick_lp_.b0;
+        kick_lp_.a1 = -2.0 * c / a0;
+        kick_lp_.a2 = (1.0 - al) / a0;
+    }
+}
+
+// Fast kick path: a streaming detector on the NEW samples of each frame (the last dt * sr of the window), through a
+// ~150 Hz low pass, a fast follower (1.5 ms up / 14 ms down) against a slow one (60 ms). A kick lifts the fast follower
+// within a few ms while the slow one lags, so the frame whose window first holds the attack reports it; a sustained bass
+// note keeps the two together and reports nothing. Scaled by the strongest recent rise (10 s release) like the other hits.
+// The 2048-sample band path needs 2-3 frames to show the same kick.
+float FeatureExtractor::kick_fast(const float* l, const float* r, int n, float dt) {
+    if (!l || !r || n <= 0) return 0.0f;
+    const double sr = static_cast<double>(sample_rate_ > 0 ? sample_rate_ : 48000);
+    int fresh = static_cast<int>(static_cast<double>(dt) * sr + 0.5);
+    fresh = fresh < 1 ? 1 : (fresh > n ? n : fresh);
+    const float ka = 1.0f - std::exp(static_cast<float>(-1.0 / (0.0015 * sr)));
+    const float kr = 1.0f - std::exp(static_cast<float>(-1.0 / (0.014 * sr)));
+    const float ks = 1.0f - std::exp(static_cast<float>(-1.0 / (0.060 * sr)));
+    float best = 0.0f, steep_best = 0.0f;
+    double s1 = kick_s1_, s2 = kick_s2_;
+    float ef = env_fast_, es = env_slow_;
+    for (int i = n - fresh; i < n; ++i) {
+        const double v = 0.5 * (static_cast<double>(sane(l[i])) + static_cast<double>(sane(r[i])));
+        const double y = kick_lp_.b0 * v + s1;
+        s1 = kick_lp_.b1 * v - kick_lp_.a1 * y + s2;
+        s2 = kick_lp_.b2 * v - kick_lp_.a2 * y;
+        const float a = static_cast<float>(std::fabs(y));
+        ef += (a - ef) * (a > ef ? ka : kr);
+        es += (a - es) * ks;
+        const float rise = ef - 1.65f * es;
+        if (rise > best) best = rise;
+        if (ef > kKickAbs && ef > 3.0f * es) {
+            const float s = clamp_((ef / (es > 1e-5f ? es : 1e-5f) - 3.0f) / 3.0f, 0.0f, 1.0f);
+            if (s > steep_best) steep_best = s;
+        }
+    }
+    kick_s1_ = s1;
+    kick_s2_ = s2;
+    env_fast_ = ef;
+    env_slow_ = es;
+    if (best > ref_kick_) ref_kick_ = best;   // the release is applied once per frame in step()
+    const float ref = ref_kick_ > kKickRef ? ref_kick_ : kKickRef;
+    const float scaled = clamp_((best / ref - 0.15f) / 0.6f, 0.0f, 1.0f);
+    // The first frame that holds only the first millisecond of a kick has a small absolute rise but a large ratio
+    // against the quiet before it: that frame already counts as a hit (up to 0.8), the next one reaches the full value.
+    const float steep = 0.8f * steep_best;
+    return scaled > steep ? scaled : steep;
+}
+bool FeatureExtractor::detect_jump(bool playing, float position_s) const {
+    return playing && position_s >= 0.0f && std::isfinite(position_s) && pos_seen_ &&
+           (position_s + 0.1f < last_pos_ || position_s - last_pos_ > 1.0f);
 }
 
 // Mean square of the K-weighted window (the filters restart each frame; the first samples are skipped).
@@ -125,6 +186,10 @@ void FeatureExtractor::reset(Features& out) {
     primed_ = false;
     hprimed_ = false;
     ref_hit_ = ref_mid_ = ref_spark_ = 0.0f;
+    ref_kick_ = 0.0f;
+    seek_hold_ = 0.0f;
+    kick_s1_ = kick_s2_ = 0.0;
+    env_fast_ = env_slow_ = 0.0f;
     lo_avg_ = 0.0f;
     lo_avg_init_ = false;
     low_mid_ = mid_floor_ = mid_mid_ = high_floor_ = high_mid_ = 0.0f;
@@ -153,6 +218,7 @@ void FeatureExtractor::clear_for_jump(Features& out) {
     avg_init_ = ai;
     last_pos_ = lp;
     pos_seen_ = true;
+    seek_hold_ = kSeekHoldS;
 }
 
 void FeatureExtractor::step(const float* bands, const float* levels, const float* l, const float* r, int n,
@@ -160,6 +226,7 @@ void FeatureExtractor::step(const float* bands, const float* levels, const float
     if (!(dt >= 0.0f)) dt = 0.0f;
     if (dt > 0.25f) dt = 0.25f;
     if (sample_rate_ == 0) set_sample_rate(48000);
+    seek_hold_ = seek_hold_ > dt ? seek_hold_ - dt : 0.0f;
 
     // ---- transport: seek detection from the playhead (only while playing, so a seek made while paused
     // is seen on the first playing frame)
@@ -308,6 +375,18 @@ void FeatureExtractor::step(const float* bands, const float* levels, const float
         high_floor_ = high_mid_ = hi_t;
         hprimed_ = true;
     }
+    float kick_t = 0.0f;      // fast-path low attack 0..1 (newest ~6 ms of the window)
+    if (playing) {
+        ref_kick_ *= std::exp(-dt / kRefReleaseS);
+        // The detector always runs (its followers need every sample), but after a reset / seek the window can still
+        // hold the previous audio, so its answer is ignored while settling.
+        const float k = kick_fast(l, r, n, dt);
+        if (settle_ <= 0.0f) kick_t = k;
+    } else {
+        kick_s1_ = kick_s2_ = 0.0;
+        env_fast_ = env_slow_ = 0.0f;
+    }
+    o.kick_now = kick_t;
     float hit_t = 0.0f;       // instantaneous low hit 0..1, track-scaled (feeds tail)
     float hit_tempo = 0.0f;   // unscaled hit for the tempo tracker: scaling lifts small noise hits and costs lock confidence
     if (playing) {
@@ -337,6 +416,8 @@ void FeatureExtractor::step(const float* bands, const float* levels, const float
         ease2(high_floor_, hi_t, dt, 0.14f, 0.8f);
         ease(high_mid_, hi_t, dt, 0.06f);
         ease2(o.low_hit, hit_t, dt, 0.022f, 0.24f);
+        // Fast path: a kick's attack is not smoothed. low_hit takes kick_now as its rising edge and releases as before.
+        if (kick_t > o.low_hit) o.low_hit = kick_t;
         ease2(o.low_hold, hold_t, dt, 0.045f, 0.75f);
         ease2(o.mid_hit, mid_t, dt, 0.018f, 0.18f);
         ease2(o.mid_hold, mi_t, dt, 0.06f, 0.6f);
@@ -425,7 +506,7 @@ void FeatureExtractor::step(const float* bands, const float* levels, const float
     }
 
     // ---- tail: time since the last low hit over ~1.5 s (keeps counting while paused, so it ends at 1)
-    since_hit_ = hit_t > 0.35f ? 0.0f : since_hit_ + dt;
+    since_hit_ = (hit_t > 0.35f || kick_t > 0.35f) ? 0.0f : since_hit_ + dt;
     o.tail = clamp_(since_hit_ / kTailS, 0.0f, 1.0f);
 
     // ---- tempo: onset strength from the low hit and the spectral flux, accent from the low hit

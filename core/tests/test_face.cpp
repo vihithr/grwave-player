@@ -86,9 +86,35 @@ GW_TEST(face_playlist_overview_page_and_hit_test) {
     to_css(ctx, face::kList.right() - 6.0f, face::kList.y + 5.0f, &x, &y);   // next page button
     h = grwave_hit_test(ctx, x, y);
     GW_CHECK_MSG(h[0] == 3.0f && h[1] == 1.0f, "next %f %f", h[0], h[1]);
-    to_css(ctx, face::kList.right() - 30.0f, face::kList.y + 5.0f, &x, &y);   // prev page button
+    to_css(ctx, face::kList.right() - 53.0f, face::kList.y + 5.0f, &x, &y);   // prev page button
     h = grwave_hit_test(ctx, x, y);
     GW_CHECK_MSG(h[0] == 3.0f && h[1] == -1.0f, "prev %f %f", h[0], h[1]);
+    to_css(ctx, face::kList.right() - 25.0f, face::kList.bottom() - 4.0f, &x, &y);   // + SUMMON under the pager
+    h = grwave_hit_test(ctx, x, y);
+    GW_CHECK_MSG(h[0] == 4.0f, "add (pager) %f", h[0]);
+    {   // a short list: + SUMMON is the slot after the last track (3 tracks -> row 2, column 1)
+        grwave_ctx* c2 = grwave_create(48000, kN);
+        grwave_set_viewport(c2, 1280.0f, 720.0f, 1.0f);
+        write_playlist(c2, "60\tA\n61\tB\n62\tC\n", 0);
+        to_css(c2, face::kList.x + 5.0f, face::kList.bottom() - 4.0f, &x, &y);
+        GW_CHECK_MSG(grwave_hit_test(c2, x, y)[0] == 4.0f, "add (slot) %f", grwave_hit_test(c2, x, y)[0]);
+        to_css(c2, face::kList.x + 5.0f, face::kList.y + 5.0f, &x, &y);
+        GW_CHECK(grwave_hit_test(c2, x, y)[0] == 1.0f);
+        write_playlist(c2, "", -1);   // empty list: the add cell is cell 1
+        GW_CHECK(grwave_hit_test(c2, x, y)[0] == 4.0f);
+        // portrait phone: a stacked face; the add cell follows the 3 tracks in the single column
+        grwave_set_viewport(c2, 390.0f, 844.0f, 3.0f);
+        write_playlist(c2, "60\tA\n61\tB\n62\tC\n", 0);
+        const stage::Geo g = stage::fit(Rect{0.0f, 0.0f, 390.0f, 844.0f}, 3.0f);
+        GW_CHECK(g.lay.portrait && g.u > 0.8f);
+        const Rect L = g.lay.list;
+        const float ch = (L.h - 5.0f * 4.0f) / 6.0f;
+        const float* hp = grwave_hit_test(c2, g.sx(L.x + 5.0f), g.sy(L.y + 3.0f * (ch + 4.0f) + 2.0f));
+        GW_CHECK_MSG(hp[0] == 4.0f, "portrait add %f", hp[0]);
+        hp = grwave_hit_test(c2, g.sx(L.x + 5.0f), g.sy(L.y + 1.0f * (ch + 4.0f) + 2.0f));
+        GW_CHECK_MSG(hp[0] == 1.0f && hp[1] == 1.0f, "portrait track %f %f", hp[0], hp[1]);
+        grwave_destroy(c2);
+    }
     to_css(ctx, 480.0f, 200.0f, &x, &y);   // the stage window is not a control
     h = grwave_hit_test(ctx, x, y);
     GW_CHECK(h[0] == 0.0f);

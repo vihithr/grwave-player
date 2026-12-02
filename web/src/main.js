@@ -58,7 +58,7 @@ async function boot() {
   const picker = new ArchetypePicker(doc, core, { palette });
   const scenes = new ScenePicker(doc, core);
   const rail = new Rail(doc);
-  const canvasInput = new CanvasInput(canvas, core, player);
+  const canvasInput = new CanvasInput(canvas, core, player, { onAdd: () => controls.openPicker() });
   controls.onMessageShown = () => rail.wake();
 
   // -- viewport ---------------------------------------------------------

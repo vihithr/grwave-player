@@ -16,8 +16,12 @@
 // States: DORMANT a narrow grey strip, neutral stamps; AWAKE accent seeps into the major ruling and
 // the stamps; MANIFEST the strip opens, stamps carry the archetype cap glyph as a seal and the
 // emblem shows as a faint watermark; POSSESSED the chart runs at double speed, pens write in the
-// archetype hot colour with glow, the watermark lights with the spectrum and one ENTITY CONFIRMED
-// stamp slams into the event channel at the strip's left end.
+// archetype hot colour with glow, the watermark lights with the spectrum, and the paper's left margin
+// opens: ENTITY CONFIRMED is rubber-stamped there (tilted, double outline, round seal, case number =
+// anomaly count) and every trace, rule and stamp stops at the margin rule, so it never covers a trace.
+// Pens: each pen is a damped galvanometer (5 Hz, damping 0.55) integrated 240 times a second on the value
+// interpolated between frames, and the paper stores a sample every 0.6 units, so a jump in the value is
+// written as a curved stroke with a small overshoot instead of a step. The stylus shows the live value.
 #include <cmath>
 #include <cstring>
 
@@ -33,12 +37,16 @@ namespace grwave {
 namespace {
 
 constexpr int kPens = 4;
-constexpr int kHist = 1024;            // samples; at kRate this is ~34 s of paper
-constexpr float kRate = 30.0f;         // samples per second
-constexpr float kChartSpeed = 30.0f;   // stage units per second at 1x ("25 MM/S")
+constexpr int kHist = 2048;            // paper samples, one every kStep units: ~1230 units of paper
+constexpr float kStep = 0.6f;          // stage units of paper travel per stored pen sample
+constexpr int kSub = 240;              // pen dynamics substeps per second (sub-frame interpolation)
+constexpr float kPenHz = 5.0f;         // pen galvanometer natural frequency
+constexpr float kPenDamp = 0.55f;      // damping ratio: a step overshoots ~12 % and settles in ~0.2 s
+constexpr float kChartSpeed = 60.0f;   // stage units per second at 1x ("50 MM/S"): one beat at 120 BPM = 30 units
 constexpr int kStamps = 48;            // event ticks on the paper (>= 0.9 s apart, so 48 cover the strip)
 constexpr float kOffScale = 0.97f;
 constexpr int kBarLines = 48;
+constexpr float kStampRot = -0.07f;    // ENTITY CONFIRMED rubber stamp tilt, radians (about -4 degrees)
 
 struct Stamp {
     float dist;   // paper position where it was pressed
@@ -53,8 +61,11 @@ struct State {
     float dist[kHist];
     int head;          // next write index
     int count;         // valid samples
-    float acc;         // time accumulated toward the next sample
-    float hold[kPens]; // per-sample peak hold
+    float last_emit;   // paper position of the newest stored sample
+    float pen[kPens];  // ink pen position 0..1 (galvanometer: follows the value with mass and damping)
+    float penv[kPens]; // pen velocity, lanes per second
+    float prev_in[kPens];   // value at the previous frame (sub-frame interpolation starts here)
+    int pen_init;
     float paper;       // cumulative paper travel, stage units
     float flux_slow;
     float since_anomaly;
@@ -123,8 +134,8 @@ void reset(void* mem) {
 // Seek: the written paper is history (cleared), the paper clock (s.paper) keeps running.
 void clear_paper(State& s) {
     s.head = s.count = 0;
-    s.acc = 0.0f;
-    for (float& h : s.hold) h = 0.0f;
+    s.last_emit = s.paper;
+    s.pen_init = 0;   // the pen restarts on the new value, no swing across the lane
     for (Stamp& st : s.stamp) st.live = 0;
     for (float& b : s.barline) b = -1.0e9f;
     for (float& b : s.kickline) b = -1.0e9f;
@@ -148,27 +159,52 @@ void advance(State& s, const Frame& fr, const Features& ft, const forms::Look& k
         s.bar_next = (s.bar_next + 1) % kBarLines;
     }
     const float v[kPens] = {unit(ft.low), unit(ft.mid), unit(ft.high), unit(ft.onset)};
-    for (int p = 0; p < kPens; ++p) {
-        s.hold[p] = maxf(s.hold[p], v[p]);
-        s.offscale_t[p] = v[p] >= kOffScale ? 0.0f : s.offscale_t[p] + dt;
-    }
+    for (int p = 0; p < kPens; ++p) s.offscale_t[p] = v[p] >= kOffScale ? 0.0f : s.offscale_t[p] + dt;
     // elastic paper clock: base speed, faster on the held low end and on kicks; phase never jumps
     const float base = fr.reduced_motion ? 0.35f : 1.0f + 1.0f * k.surge;
     const float target = base * (1.0f + 0.35f * mu.hold + 0.6f * mu.hit);
     s.speed += (target - s.speed) * (1.0f - std::exp(-dt / 0.08f));
-    s.paper += kChartSpeed * s.speed * dt;
-    s.acc += dt;
-    const float period = 1.0f / kRate;
-    int guard = 0;
-    while (s.acc >= period && guard++ < 8) {
-        s.acc -= period;
-        for (int p = 0; p < kPens; ++p) s.val[s.head][p] = s.hold[p];
-        s.dist[s.head] = s.paper - s.acc * kChartSpeed * s.speed;
-        s.head = (s.head + 1) % kHist;
-        if (s.count < kHist) ++s.count;
-        for (int p = 0; p < kPens; ++p) s.hold[p] = 0.0f;
+    // Pens at sub-frame rate: the value is interpolated from the previous frame's to this frame's across
+    // kSub substeps per second, each pen is a damped galvanometer (mass + spring) that follows it and stops
+    // at the lane limits, and a sample is stored every kStep units of paper, interpolated inside the substep.
+    // Steps in the value become curved strokes with a small overshoot; slow values stay where they are.
+    if (!s.pen_init) {
+        for (int p = 0; p < kPens; ++p) s.pen[p] = s.prev_in[p] = v[p], s.penv[p] = 0.0f;
+        s.pen_init = 1;
+        s.last_emit = s.paper;
     }
-    if (s.acc > period) s.acc = 0.0f;   // a long stall: drop the backlog
+    const float travel = kChartSpeed * s.speed * dt;
+    int nsub = static_cast<int>(std::ceil(dt * static_cast<float>(kSub)));
+    nsub = nsub < 1 ? 1 : (nsub > 32 ? 32 : nsub);
+    const float h = dt / static_cast<float>(nsub);
+    const float w = kTau * kPenHz;
+    for (int j = 0; j < nsub; ++j) {
+        const float t = static_cast<float>(j + 1) / static_cast<float>(nsub);
+        const float p0 = s.paper;
+        float before[kPens];
+        for (int p = 0; p < kPens; ++p) {
+            before[p] = s.pen[p];
+            const float in = s.prev_in[p] + (v[p] - s.prev_in[p]) * t;
+            s.penv[p] += (w * w * (in - s.pen[p]) - 2.0f * kPenDamp * w * s.penv[p]) * h;
+            s.pen[p] += s.penv[p] * h;
+            if (s.pen[p] < 0.0f || s.pen[p] > 1.0f) {   // the pen hits its stop
+                s.pen[p] = clamp01(s.pen[p]);
+                s.penv[p] = 0.0f;
+            }
+        }
+        s.paper += travel / static_cast<float>(nsub);
+        int guard = 0;
+        while (s.paper - s.last_emit >= kStep && guard++ < 64) {
+            s.last_emit += kStep;
+            const float fr01 = clamp01((s.last_emit - p0) / maxf(s.paper - p0, 1e-6f));
+            for (int p = 0; p < kPens; ++p) s.val[s.head][p] = before[p] + (s.pen[p] - before[p]) * fr01;
+            s.dist[s.head] = s.last_emit;
+            s.head = (s.head + 1) % kHist;
+            if (s.count < kHist) ++s.count;
+        }
+        if (s.paper - s.last_emit >= kStep) s.last_emit = s.paper;   // a long stall: drop the backlog
+    }
+    for (int p = 0; p < kPens; ++p) s.prev_in[p] = v[p];
 
     // ANOMALY: flux jumps well above its own recent level
     const float flux = unit(ft.flux);
@@ -188,6 +224,92 @@ void advance(State& s, const Frame& fr, const Features& ft, const forms::Look& k
     s.flux_slow += (flux - s.flux_slow) * (1.0f - std::exp(-dt / 1.2f));
     for (Stamp& st : s.stamp)
         if (st.live) st.age += dt;
+}
+
+// ENTITY CONFIRMED as a rubber stamp: a tilted, double-outlined box with a round seal (the archetype cap)
+// and three lines of dot text, pressed in the paper's left margin where no pen writes. The text dots are
+// rotated with the box; about one dot in seventeen did not take the ink (worn rubber), never enough to
+// lose a letter. Local metrics: [2 pad][seal][pad][line][pad][line][pad][line][2 pad], centred lines.
+struct StampDim {
+    float w, h;     // unrotated box
+    float bw, bh;   // axis-aligned bounds of the rotated box
+};
+
+StampDim stamp_dim(float px, float spad, float seal_sz) {
+    StampDim d;
+    d.w = 4.0f * spad + pixel_font::width("CONFIRMED", px);
+    d.h = 4.0f * spad + seal_sz + spad + 3.0f * 7.0f * px + 2.0f * spad + 2.0f * spad;
+    const float c = std::fabs(std::cos(kStampRot)), s = std::fabs(std::sin(kStampRot));
+    d.bw = d.w * c + d.h * s;
+    d.bh = d.w * s + d.h * c;
+    return d;
+}
+
+void rubber_stamp(DrawList& dl, const forms::Look& k, float cx, float cy, const StampDim& d, float px, float spad,
+                  float seal_sz, float u, float a, float glow, int anomalies, TextBuf* sink) {
+    const float hair = k.hair;
+    const float c = std::cos(kStampRot), s = std::sin(kStampRot);
+    auto put = [&](float lx, float ly, float* o) {
+        o[0] = cx + lx * c - ly * s;
+        o[1] = cy + lx * s + ly * c;
+    };
+    const float hw = 0.5f * d.w, hh = 0.5f * d.h;
+    float q[10];
+    put(-hw, -hh, q), put(hw, -hh, q + 2), put(hw, hh, q + 4), put(-hw, hh, q + 6), put(-hw, -hh, q + 8);
+    k.color(dl, kSlotScreen, 0.6f * a);
+    dl.polygon(4, q);
+    const int ink = k.acc(kAccentHot);
+    dl.set_glow(glow);
+    k.color(dl, ink, 0.9f * a);
+    dl.polyline(maxf(hair, 1.5f * u), 5, q);
+    float qi[10];
+    put(-hw + px, -hh + px, qi), put(hw - px, -hh + px, qi + 2), put(hw - px, hh - px, qi + 4),
+        put(-hw + px, hh - px, qi + 6), put(-hw + px, -hh + px, qi + 8);
+    dl.polyline(hair, 5, qi);
+    // seal: two rings and the cap glyph (rings do not care about the tilt)
+    float sx, sy;
+    {
+        float o[2];
+        put(0.0f, -hh + 2.0f * spad + 0.5f * seal_sz, o);
+        sx = o[0], sy = o[1];
+    }
+    dl.arc(sx, sy, 0.5f * seal_sz, 0.0f, kTau, maxf(hair, 1.2f * u));
+    dl.arc(sx, sy, 0.5f * seal_sz - px, 0.0f, kTau, hair);
+    const float gs = 0.62f * seal_sz;
+    glyph::stroke(dl, k.a->cap, glyph::Xform{sx - 0.5f * gs, sy - 0.5f * gs, gs, 0}, maxf(hair, 1.0f * u));
+    dl.set_glow(0.0f);
+    // three lines of tilted dot text
+    Line l3;
+    l3.t.append("CASE ");
+    l3.t.append_uint(static_cast<unsigned>(anomalies % 1000), 3);
+    const char* lines[3] = {"ENTITY", "CONFIRMED", l3.str()};
+    float xy[2 * 9 * 35];
+    unsigned hash = 2166136261u;
+    k.color(dl, ink, 0.92f * a);
+    for (int li = 0; li < 3; ++li) {
+        const char* str = lines[li];
+        if (sink) {
+            sink->append(str);
+            sink->append("\n");
+        }
+        const float lx0 = -0.5f * pixel_font::width(str, px);
+        const float ly0 = -hh + 2.0f * spad + seal_sz + spad + static_cast<float>(li) * (7.0f * px + spad);
+        int n = 0;
+        for (int ci = 0; str[ci] && ci < 9; ++ci) {
+            const unsigned char* rows = pixel_font::glyph_rows(str[ci]);
+            if (!rows || str[ci] == ' ') continue;
+            for (int r = 0; r < pixel_font::kRows; ++r)
+                for (int col = 0; col < pixel_font::kCols; ++col) {
+                    if (!(rows[r] & (16 >> col))) continue;
+                    hash = (hash ^ static_cast<unsigned>(li * 977 + ci * 131 + r * 17 + col)) * 16777619u;
+                    if (hash % 17u == 0u) continue;   // worn rubber
+                    put(lx0 + (static_cast<float>(ci * pixel_font::kAdvance + col) + 0.5f) * px,
+                        ly0 + (static_cast<float>(r) + 0.5f) * px, xy + 2 * n);
+                    ++n;
+                }
+        }
+        if (n > 0) dl.dots(0.94f * px, n, xy);
+    }
 }
 
 void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
@@ -235,6 +357,12 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     const float lane_h = L.h / kPens;
     const float pad = 0.14f * lane_h;
     const float lw1 = maxf(hair, 1.0f * u);
+    // POSSESSED: the paper's left margin opens for the ENTITY CONFIRMED stamp; pens, rules, ticks and
+    // ANOMALY stamps stop at the margin rule, so the stamp never covers a trace
+    const bool entity = k.surge > 0.03f;
+    const StampDim sd = stamp_dim(px, spad, seal_sz);
+    const float margin = entity ? sd.bw + 4.0f * px : 0.0f;
+    const float x_ink = paper.x + margin;   // leftmost x any pen trace or paper event reaches
 
     // paper sheet
     k.color(dl, kSlotScreen, 1.0f);
@@ -282,6 +410,16 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     // writing line
     k.color(dl, kSlotInkDim, 0.6f);
     dl.line(pen_x, paper.y, pen_x, paper.bottom(), hair);
+    // margin: unruled paper and a double margin rule
+    if (margin > 0.0f) {
+        k.color(dl, kSlotScreen, 0.88f);
+        dl.rect(paper.x, paper.y, margin, paper.h);
+        k.color(dl, kSlotInk, 0.045f);
+        dl.rect(paper.x, paper.y, margin, paper.h);
+        k.color(dl, kSlotInkDim, 0.7f);
+        dl.line(kit::snap(x_ink, hair), paper.y, kit::snap(x_ink, hair), paper.bottom(), hair);
+        dl.line(kit::snap(x_ink - 2.0f * px, hair), paper.y, kit::snap(x_ink - 2.0f * px, hair), paper.bottom(), hair);
+    }
 
     // ---- bar lines (tempo locked): ruled across the pen lanes, scrolling with the paper, bar number on
     // the event baseline. They sit under the traces and the stamps.
@@ -290,7 +428,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         const float bw = maxf(hair, kit::snap(1.0f * u, hair));
         for (int i = 0; i < kBarLines; ++i) {
             const float x = pen_x - (s.paper - s.barline[i]) * u;
-            if (x <= paper.x + px || x > pen_x) continue;
+            if (x <= x_ink + px || x > pen_x) continue;
             k.color(dl, bslot, 0.55f);
             dl.rect(kit::snap(x, hair), L.y, bw, L.h);
             Line bn;
@@ -310,7 +448,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         const float span = pen_x - paper.x;
         for (int i = 0; i < kBarLines; ++i) {
             const float x = pen_x - (s.paper - s.kickline[i]) * u;
-            if (x <= paper.x + px || x > pen_x) continue;
+            if (x <= x_ink + px || x > pen_x) continue;
             const float t = clamp01((pen_x - x) / maxf(span, 1.0f));
             const float w = maxf(hair, kit::snap((3.0f - 2.0f * minf(1.0f, 4.0f * t)) * u, hair));
             k.color(dl, kslot, 0.75f - 0.45f * t);
@@ -338,23 +476,12 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
 
     // ---- MANIFEST+: emblem watermark (field layer, alpha <= 0.22), lit by the spectrum in POSSESSED
     if (k.r2 > 0.01f && k.a->emblem.matrix) {
-        const float gs = minf(L.h * 0.9f, (pen_x - paper.x) * 0.5f);
-        const Rect gb{paper.x + 0.5f * (pen_x - paper.x) - 0.5f * gs, L.cy() - 0.5f * gs, gs, gs};
+        const float gs = minf(L.h * 0.9f, (pen_x - x_ink) * 0.5f);
+        const Rect gb{x_ink + 0.5f * (pen_x - x_ink) - 0.5f * gs, L.cy() - 0.5f * gs, gs, gs};
         const float wa = minf(0.22f, 0.08f * k.r2 + 0.14f * k.surge) * k.alpha;
         glyph::matrix(dl, k.a->emblem, gb, fr.bands, kBandCount, k.surge, 0.7f, k.acc(kAccentField), wa,
                       k.acc(kAccentField), 0.35f * wa);
     }
-
-    // ---- POSSESSED stamp box, laid out first: event stamps keep clear of it
-    const bool entity = k.surge > 0.03f;
-    const char* msg = "ENTITY CONFIRMED";
-    float big = 2.0f * px;
-    float etw = pixel_font::width(msg, big);
-    if (3.0f * spad + seal_sz + etw > 0.9f * (pen_x - paper.x)) {
-        big = px;
-        etw = pixel_font::width(msg, big);
-    }
-    const Rect er{paper.x + 2.0f * px, P.y + band_gap, 3.0f * spad + seal_sz + etw, sh};
 
     // ---- event channel: a faint guide through the lanes (under the traces) and a tick per anomaly
     const int ink = k.r1 > 0.01f ? k.acc(kAccent) : kSlotInk;
@@ -367,6 +494,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
             st.live = 0;
             continue;
         }
+        if (xt <= x_ink) continue;   // in the margin
         k.color(dl, ink, 0.16f * ia);
         dl.line(xt, L.y, xt, L.bottom(), hair);
         k.color(dl, ink, ia);
@@ -383,8 +511,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         const float tw = maxf(pixel_font::width(t1, px), pixel_font::width(l2.str(), px));
         const float w = spad + (seal ? seal_sz + spad : 0.0f) + tw + spad;
         const Rect r{pen_x - (s.paper - st.dist) * u - w, P.y + band_gap, w, sh};
-        if (r.x < paper.x + px) continue;                       // scrolling off: the tick stays
-        if (entity && r.x < er.right() + 2.0f * px) continue;   // passing under ENTITY CONFIRMED
+        if (r.x < x_ink + px) continue;   // scrolling into the margin: the tick stays
         const float press = fr.reduced_motion ? 1.0f : smooth01(st.age / 0.12f);
         const float a = 0.35f + 0.65f * press;
         k.color(dl, kSlotScreen, 0.92f * a);
@@ -404,18 +531,13 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         pixel_font::draw(dl, tx, r.y + 2.0f * spad + 7.0f * px, px, l2.str(), kAlignLeft, 1.0f, fr.text_sink);
     }
 
-    // ---- POSSESSED: ENTITY CONFIRMED pressed into the channel at the strip's left end
+    // ---- POSSESSED: ENTITY CONFIRMED rubber-stamped into the left margin
     if (entity) {
-        k.color(dl, kSlotScreen, 0.95f * k.surge);
-        shapes::chamfer_fill(dl, er, spad, shapes::kAll);
-        dl.set_glow(glow);
-        k.color(dl, k.acc(kAccentHot), k.surge);
-        shapes::chamfer_stroke(dl, er, spad, maxf(hair, 1.5f * u), shapes::kAll);
-        shapes::chamfer_stroke(dl, er.inset(px, px), spad - px, hair, shapes::kAll);
-        glyph::stroke(dl, k.a->cap, glyph::Xform{er.x + spad, er.y + spad, seal_sz, 0}, maxf(hair, 1.2f * u));
-        pixel_font::draw(dl, er.x + 2.0f * spad + seal_sz, er.y + 0.5f * (sh - 7.0f * big), big, msg, kAlignLeft, 1.0f,
-                         fr.text_sink);
-        dl.set_glow(0.0f);
+        const float scx = paper.x + 2.0f * px + 0.5f * sd.bw;
+        const float lo = L.y + 0.5f * sd.bh + px, hi = L.bottom() - 0.5f * sd.bh - px;
+        const float scy = lo <= hi ? clampf(L.y + 0.42f * L.h, lo, hi) : L.cy();
+        rubber_stamp(dl, k, scx, scy, sd, px, spad, seal_sz, u, minf(1.0f, k.surge * 1.5f), glow, s.anomalies,
+                     fr.text_sink);
     }
 
     // ---- traces
@@ -433,13 +555,13 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         for (int i = 0; i < s.count; ++i) {
             const int idx = (s.head - 1 - i + kHist) % kHist;
             const float x = pen_x - (s.paper - s.dist[idx]) * u;
-            if (x < paper.x) {
-                // close the line exactly at the paper edge
+            if (x < x_ink) {
+                // close the line exactly at the margin rule (the paper edge outside POSSESSED)
                 if (n > 0) {
                     const float xp = xy[2 * (n - 1)], yp = xy[2 * (n - 1) + 1];
                     const float yv = yb - unit(s.val[idx][p]) * span;
-                    const float t = (xp - paper.x) / maxf(xp - x, 1e-3f);
-                    xy[2 * n] = paper.x;
+                    const float t = (xp - x_ink) / maxf(xp - x, 1e-3f);
+                    xy[2 * n] = x_ink;
                     xy[2 * n + 1] = yp + (yv - yp) * t;
                     ++n;
                 }
@@ -545,7 +667,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     pixel_font::draw(dl, B.x + 8.0f * u, ry, px, l.str(), kAlignLeft, 1.0f, fr.text_sink);
     Line r;
     r.t.append("CHART ");
-    r.t.append_uint(static_cast<unsigned>(25.0f * s.speed + 0.5f), 2);
+    r.t.append_uint(static_cast<unsigned>(50.0f * s.speed + 0.5f), 2);
     r.t.append(" MM/S  CENTROID ");
     freq_text(r.t, centroid_hz(fr, ft.centroid));
     if (s.locked) {

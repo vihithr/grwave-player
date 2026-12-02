@@ -1,5 +1,5 @@
 // Adapted from the author's prior MIT project (see README Provenance).
-// S-11 CROSSING: you travel through a corridor of receding thresholds. The nearest threshold carries the
+// S-09 CROSSING: you travel through a corridor of receding thresholds. The nearest threshold carries the
 // live waveform, each gate behind it replays the waveform of one gate-period earlier, so the sound you just
 // heard recedes down the corridor. A kick heats and widens the nearest rim.
 // Ported from the prior DIVE layout: exponential gate spacing (one octave of depth per gate), the nearest
@@ -569,6 +569,6 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
 
 }  // namespace
 
-extern const Scene kSceneCrossing = {"S-11", "CROSSING", "THRESHOLD", &reset, &build};
+extern const Scene kSceneCrossing = {"S-09", "CROSSING", "THRESHOLD", &reset, &build};
 
 }  // namespace grwave

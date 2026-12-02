@@ -3,6 +3,7 @@
 // Rail fade and the drawer itself live in rail.js; scenes in scene-picker.js.
 
 import { formatTime } from './format.js';
+import { playSelected } from './canvas-input.js';
 
 const SEEK_STEPS = 1000;
 const MESSAGE_TTL_MS = 10000;
@@ -25,6 +26,7 @@ export class Controls {
     this.btnNext = $('btn-next');
     this.btnMute = $('btn-mute');
     this.btnSummon = $('btn-summon');
+    this.btnAdd = $('btn-add');
     this.btnExorcise = $('btn-exorcise');
     this.volume = $('volume');
     this.volReadout = $('vol-readout');
@@ -92,7 +94,8 @@ export class Controls {
     });
 
     // import
-    this.btnSummon.addEventListener('click', () => this.fileInput.click());
+    this.btnSummon.addEventListener('click', () => this.openPicker());
+    if (this.btnAdd) this.btnAdd.addEventListener('click', () => this.openPicker());
     this.btnExorcise.addEventListener('click', () => p.exorcise());
     this.fileInput.addEventListener('change', () => {
       const files = Array.from(this.fileInput.files || []);
@@ -102,6 +105,11 @@ export class Controls {
 
     this._bindDrop();
     doc.addEventListener('keydown', (e) => this._onKey(e));
+  }
+
+  /** Open the audio file picker (multiple). Call from a user gesture (click / key). */
+  openPicker() {
+    this.fileInput.click();
   }
 
   _bindDrop() {
@@ -171,6 +179,13 @@ export class Controls {
       case 'ArrowDown':
         e.preventDefault();
         p.volumeBy(-0.05);
+        return;
+      case 'Enter':
+      case 'NumpadEnter':
+        // Enter on the page itself (nothing focused) plays, like Enter on the face (QA #15).
+        if (e.repeat || !(t === this.doc.body || t === this.doc.documentElement || !t)) return;
+        e.preventDefault();
+        playSelected(p);
         return;
       default:
     }

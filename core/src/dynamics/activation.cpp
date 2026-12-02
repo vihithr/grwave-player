@@ -1,5 +1,6 @@
 #include "dynamics/activation.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "render/geom.h"
@@ -17,6 +18,7 @@ float follow_alpha(float dt, float tau) { return tau > 1e-4f ? 1.0f - std::exp(-
 
 void Activation::reset() {
     out_ = ActivationOut{};
+    prof_top_t_ = 0.0f;
     energy_avg_ = 0.0f;
     avg_init_ = false;
     sig_t_ = 0.0f;
@@ -40,11 +42,87 @@ void Activation::reset() {
 }
 
 void Activation::step(const float* bands, const float* levels, float dt, bool playing, bool reduced_motion,
-                      const ActivationParams& p, float phrase_lift) {
+                      const ActivationParams& p, float phrase_lift, float position_s, float duration_s) {
     if (!(dt >= 0.0f)) dt = 0.0f;   // also catches NaN
     if (dt > kMaxDt) dt = kMaxDt;
+    read_profile(p, position_s, duration_s);
+    prof_top_t_ = prof_top_ ? p.profile_top_hold_s : maxf(0.0f, prof_top_t_ - dt);   // the loudest section is held for a moment
     update_signals(bands, levels, dt, playing, p, std::isfinite(phrase_lift) ? clampf(phrase_lift, 0.0f, 1.0f) : 0.5f);
     update_machine(dt, playing, reduced_motion, p);
+}
+
+// ---- Song lifecycle profile -------------------------------------------------------------------------------------
+
+void Activation::set_profile(const float* pairs, int points, float duration_s) {
+    prof_built_ = false;
+    prof_n_ = 0;
+    prof_dur_ = std::isfinite(duration_s) && duration_s > 0.0f ? duration_s : 0.0f;
+    if (!pairs || points <= 0) return;
+    prof_n_ = points > kProfileMax ? kProfileMax : points;
+    for (int i = 0; i < prof_n_; ++i) {
+        const float pk = maxf(sane(pairs[2 * i]), sane(pairs[2 * i + 1]));
+        prof_raw_[i] = pk > 1e-3f ? 20.0f * std::log10(pk) : -60.0f;   // peak dB, floored at -60
+    }
+}
+
+// Smooth causally, then take the track's own percentiles of the audible part. Needs the track length (bucket width).
+void Activation::build_profile(const ActivationParams& p) {
+    prof_built_ = true;
+    prof_range_db_ = 0.0f;
+    const int n = prof_n_;
+    const float bucket = prof_dur_ / static_cast<float>(n);
+    int w = static_cast<int>(p.profile_window_s / maxf(bucket, 1e-3f) + 0.5f);
+    w = w < 1 ? 1 : (w > n ? n : w);
+    double acc = 0.0;
+    for (int i = 0; i < n; ++i) {
+        acc += prof_raw_[i];
+        if (i >= w) acc -= prof_raw_[i - w];
+        prof_sm_[i] = static_cast<float>(acc / (i + 1 < w ? i + 1 : w));
+    }
+    float srt[kProfileMax];
+    int m = 0;
+    for (int i = 0; i < n; ++i) if (prof_sm_[i] > -50.0f) srt[m++] = prof_sm_[i];
+    if (m < 8) { prof_n_ = 0; return; }   // essentially silent: no scale
+    std::sort(srt, srt + m);
+    auto q = [&](float f) { return srt[static_cast<int>(clampf(f, 0.0f, 1.0f) * static_cast<float>(m - 1) + 0.5f)]; };
+    prof_db_[0] = q(0.02f);
+    prof_db_[1] = q(p.profile_lo_pct);
+    prof_db_[2] = q(p.profile_mid_pct);
+    prof_db_[3] = q(p.profile_top_pct);
+    prof_db_[4] = q(1.0f);
+    for (int i = 1; i < 5; ++i) prof_db_[i] = maxf(prof_db_[i], prof_db_[i - 1] + 0.3f);   // strictly increasing
+    prof_range_db_ = q(0.95f) - q(0.10f);
+}
+
+void Activation::read_profile(const ActivationParams& p, float position_s, float duration_s) {
+    prof_level_ = 0.0f;
+    prof_conf_ = 0.0f;
+    prof_top_ = false;
+    if (prof_n_ <= 0 || !(position_s >= 0.0f) || !std::isfinite(position_s) || !(duration_s > 0.0f) || !std::isfinite(duration_s))
+        return;
+    if (prof_dur_ <= 0.0f) { prof_dur_ = duration_s; prof_built_ = false; }
+    if (std::fabs(duration_s - prof_dur_) > maxf(0.5f, 0.01f * prof_dur_)) return;   // another track's overview
+    if (!prof_built_) build_profile(p);
+    if (prof_n_ <= 0) return;
+    prof_conf_ = smooth01((prof_range_db_ - p.profile_range_lo_db) / maxf(p.profile_range_span_db, 1e-3f));
+    if (prof_conf_ <= 0.0f) return;
+    // Only buckets that are fully behind the playhead (the newest is up to one bucket old): nothing ahead is read.
+    const float bucket = prof_dur_ / static_cast<float>(prof_n_);
+    const float f = clampf(position_s / bucket - 2.0f, 0.0f, static_cast<float>(prof_n_ - 1));
+    const int i0 = static_cast<int>(f);
+    const int i1 = i0 + 1 < prof_n_ ? i0 + 1 : i0;
+    const float level_db = prof_sm_[i0] + (prof_sm_[i1] - prof_sm_[i0]) * (f - static_cast<float>(i0));
+    static const float kA[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.95f};
+    const float a[5] = {0.0f, p.profile_lo_a, p.profile_mid_a, p.profile_top_a, kA[4]};
+    float lv = 0.0f;
+    if (level_db >= prof_db_[4]) lv = a[4];
+    else if (level_db > prof_db_[0]) {
+        int k = 0;
+        while (k < 3 && level_db > prof_db_[k + 1]) ++k;
+        lv = a[k] + (a[k + 1] - a[k]) * (level_db - prof_db_[k]) / (prof_db_[k + 1] - prof_db_[k]);
+    }
+    prof_level_ = lv;
+    prof_top_ = level_db >= prof_db_[3];
 }
 
 void Activation::update_signals(const float* bands, const float* levels, float dt, bool playing,
@@ -109,12 +187,21 @@ void Activation::update_signals(const float* bands, const float* levels, float d
     // Phase 2c: a building phrase (loudness over the last 2 s above the last 6 s) reveals the costume,
     // a fading one lets it go. 0 at a flat phrase (phrase_lift 0.5), so steady material is unchanged.
     drive += p.w_lift * maxf(0.0f, (phrase_lift - 0.5f) * 2.0f);
+    // Song lifecycle: the track's own loudness scale (overview percentiles read at the playhead) takes profile_mix of
+    // the drive, so quiet passages fall to DORMANT / AWAKE and the loud sections rise to MANIFEST on every track.
+    // Only while something is audible (a muted player stays dormant), and not on flat dynamics (conf = 0).
+    if (playing && prof_conf_ > 0.0f) {
+        const float audible = clamp01((energy - 0.03f) / 0.07f);
+        drive += (prof_level_ - drive) * p.profile_mix * prof_conf_ * audible;
+    }
     // Warm-up: the relative terms (own running averages, onset mean) have not settled yet, so for the
     // first warmup_s of signal the drive is capped, rising from warm_cap to 1.
     const float warm = clamp01(sig_t_ / maxf(p.warmup_s, 1e-3f));
     drive = minf(drive, p.warm_cap + (1.0f - p.warm_cap) * smooth01(warm));
     drive = playing ? unit(drive) : 0.0f;
-    a_ += (drive - a_) * follow_alpha(dt, drive > a_ ? p.rise_s : p.fall_s);
+    // With a track profile the level is known, so a fall (the end of a chorus, the fade-out) follows faster.
+    const float fall_s = p.fall_s * (1.0f - (1.0f - p.profile_fall_scale) * prof_conf_);
+    a_ += (drive - a_) * follow_alpha(dt, drive > a_ ? p.rise_s : fall_s);
 
     out_.energy = energy;
     out_.onset = playing ? onset : 0.0f;
@@ -159,13 +246,18 @@ void Activation::update_machine(float dt, bool playing, bool reduced_motion, con
             climax_ = 0.0f;
         }
     } else {
-        if (a_ > p.climax_level && sig_t_ >= p.warmup_s) climax_ += dt;
+        // The track's loudest section (profile above its top percentile) counts as a climax once the drive is up too.
+        const bool top = prof_top_t_ > 0.0f && prof_conf_ > 0.3f && a_ > p.climax_level - 0.12f;
+        if ((a_ > p.climax_level || top) && sig_t_ >= p.warmup_s) climax_ += dt;
         else climax_ = maxf(0.0f, climax_ - 2.0f * dt);
         if (!reduced_motion && playing && base_ >= kAwake && cooldown_ <= 0.0f && sig_t_ >= p.warmup_s) {
             const bool in_manifest = base_ == kManifest && dwell_ >= p.possess_after_manifest_s;
             const bool surge = in_manifest && out_.onset > p.surge_onset && a_ > p.surge_level;
             const bool climax = in_manifest && climax_ >= p.climax_hold_s;
-            if (surge || climax || drop_) {
+            // With a track profile, POSSESSED belongs to the track's loudest section: the same event routes apply,
+            // but only while the playhead is there. Without one (live input, flat dynamics) they are unchanged.
+            const bool section_ok = prof_conf_ <= 0.5f || prof_top_t_ > 0.0f;
+            if (section_ok && (surge || climax || drop_)) {
                 burst_ = true;
                 burst_t_ = 0.0f;
                 climax_ = 0.0f;
@@ -194,6 +286,10 @@ void Activation::update_machine(float dt, bool playing, bool reduced_motion, con
     out_.surge = surge;
     out_.flash = flash_t_ > 0.0f ? flash_t_ / p.flash_s : 0.0f;
     out_.cooldown = cooldown_;
+    out_.profile = prof_level_;
+    out_.profile_conf = prof_conf_;
+    out_.profile_top = prof_top_t_ > 0.0f ? 1.0f : 0.0f;
+    out_.profile_range_db = prof_range_db_;
 }
 
 }  // namespace grwave

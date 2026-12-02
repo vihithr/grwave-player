@@ -417,13 +417,20 @@ GW_TEST(stage_safe_area_hud_type_and_signal_lost_track) {
         // Phase 2c: the body is the face's stage window in every state: under the tab, above the
         // spectrum strip, between the wings, on whole device pixels.
         const Rect b = stage::body(g);
-        GW_CHECK_MSG(b.y >= g.sy(face::kTab.bottom()) - 1e-3f && b.bottom() <= g.sy(face::kStrip.y) + 1e-3f &&
-                         b.x >= g.sx(face::kWingL.right()) - 1e-3f && b.right() <= g.sx(face::kWingR.x) + 1e-3f,
+        // (portrait: the L/R bar sits between the window and the strip, the window spans the width)
+        const stage::FaceRects& L = g.lay;
+        GW_CHECK(L.portrait == (vp.w == 390.0f));
+        GW_CHECK_MSG(b.y >= g.sy(L.tab.bottom()) - 1e-3f && b.bottom() <= g.sy(L.portrait ? L.wing_l.y : L.strip.y) + 1e-3f &&
+                         b.x >= g.sx(L.portrait ? L.tab.x : L.wing_l.right()) - 1e-3f &&
+                         b.right() <= g.sx(L.portrait ? L.tab.right() : L.wing_r.x) + 1e-3f,
                      "%.0fx%.0f body %f,%f %fx%f", vp.w, vp.h, b.x, b.y, b.w, b.h);
+        // the whole face stays inside the viewport
+        GW_CHECK(g.st.x >= -1e-3f && g.st.y >= -1e-3f && g.st.right() <= vp.w + 1e-3f && g.st.bottom() <= vp.h + 1e-3f);
+        if (L.portrait) GW_CHECK_MSG(7.0f * g.px >= 8.0f, "portrait type %f css px", 7.0f * g.px);
         const float bx = b.x * g.dpr, by = b.y * g.dpr;
         GW_CHECK(std::fabs(bx - std::floor(bx + 0.5f)) < 1e-3f && std::fabs(by - std::floor(by + 0.5f)) < 1e-3f);
         // a face text line fits the tab
-        GW_CHECK_MSG(7.0f * g.px <= face::kTab.h * g.u + 1e-3f, "%.0fx%.0f text %f tab %f", vp.w, vp.h, 7.0f * g.px, face::kTab.h * g.u);
+        GW_CHECK_MSG(7.0f * g.px <= L.tab.h * g.u + 1e-3f, "%.0fx%.0f text %f tab %f", vp.w, vp.h, 7.0f * g.px, L.tab.h * g.u);
     }
 
     grwave_ctx* ctx = grwave_create(48000, kN);
@@ -453,7 +460,7 @@ GW_TEST(stage_safe_area_hud_type_and_signal_lost_track) {
     sink.len = 0;
     grwave_frame(ctx, 1.0f / 60.0f, 0);
     GW_CHECK(grwave_show_state(ctx)[5] == static_cast<float>(kPhaseLost));
-    GW_CHECK(has("SIGNAL LOST"));
+    GW_CHECK_MSG(has("SIGNAL LOST"), "sink %d: %.300s", sink.len, sink_buf);
     GW_CHECK(has("03:20 / 03:20"));
     GW_CHECK(strings_have("Ended Track") && !strings_have("Next Track"));
     // the next track plays: after the re-lock the HUD carries its own title and time

@@ -192,6 +192,38 @@ const mono = { duration: 4, numberOfChannels: 1 };
 
   player.stop();
   assert.equal(player.status, 'stopped');
+
+  // import: the first new track is selected; it plays only when nothing was playing
+  const shown = [];
+  core.showItem = (i) => shown.push(i);
+  playlist.addFiles = async (files, hooks) => {
+    for (const f of files) {
+      const item = { id: 100 + playlist.items.length, kind: 'file', title: f, label: f, buffer: null, duration: 4, status: 'decoding' };
+      playlist.items.push(item);
+      hooks.onChange();
+      await new Promise((r) => setTimeout(r, 0));
+      item.status = f.startsWith('bad') ? 'error' : 'ready';
+      hooks.onChange();
+    }
+    return files.length;
+  };
+  const n0 = player.items.length;
+  await player.addFiles(['bad.mp3', 'x.mp3', 'y.mp3']);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(player.index, n0 + 1, 'stopped: the first playable new track plays (a failed decode is skipped)');
+  assert.equal(player.status, 'playing');
+  assert.deepEqual(shown, []);
+  await player.addFiles(['z.mp3']);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(player.index, n0 + 1, 'playing: the current track keeps playing');
+  assert.equal(player.status, 'playing');
+  assert.equal(player.cue, n0 + 3, 'the new track is the cue');
+  assert.deepEqual(shown, [n0 + 3], 'and the canvas list pages to it');
+  player.playIndex(player.cue);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(player.index, n0 + 3);
+  assert.equal(player.cue, -1, 'playing a track clears the cue');
+  player.stop();
 }
 
 // -- overview envelope -----------------------------------------------------------------------------

@@ -56,7 +56,7 @@ otherwise happens on time. Contest mode never touches the activation state.
 - **Overview:** the whole track as a mirrored L / R peak envelope. The played part is lit and the playhead is drawn. Click to seek.
 - **Canvas track list:** numbered track cells (six per page with a pager). Click a cell to play it. Long titles scroll.
 - **Telemetry bay:** LO / MD / HI bars, correlation bar, pan cursor, clip latches and a 7-segment clock.
-- **Stage window:** the central window that hosts one of 15 scenes (below).
+- **Stage window:** the central window that hosts one of 10 scenes (below).
 - **Show director:** a boot sequence on first play (`CALIBRATING`, `SIGNAL LOCKED`), a per-state stage framing and `SIGNAL LOST` at the end of a track.
 
 **Music features the visuals answer to (computed in the C++ core)**
@@ -72,23 +72,18 @@ otherwise happens on time. Contest mode never touches the activation state.
 
 | # | Scene | One line |
 |---|-------|----------|
-| S-01 | TELEMETRY | The lab bench: X/Y phase square, two-channel scope and L / R dials. |
+| S-01 | TELEMETRY | The lab bench: X/Y phase square and two-channel scope, a punch (crest) gauge and a correlation needle with a few seconds of history. |
 | S-02 | CANDLE CIRCLE | 43 candles in a séance circle; flame length is the band value, the ring breathes with the low end. |
-| S-03 | PROCESSION | A shadow-play parade on a horizon; a spirit enters on each beat and marchers step on the beat grid. |
-| S-04 | POLYGRAPH | Four pens write on a scrolling paper strip; sudden spectral change is stamped `ANOMALY`. |
-| S-05 | EMF SWEEP | A radar disc; blip bearing is the band, distance is its value, one revolution per bar when the tempo is locked. |
-| S-06 | GATE | The archetype's structure frames a mirrored spectrum; the gate opens with stereo width and kicks on the low hit. |
-| S-07 | EVP RECORDER | A reel-to-reel recorder; the live scope is printed onto the tape and reels turn with the music. |
+| S-03 | PROCESSION | A shadow-play parade on a horizon; a spirit enters on each beat, and the parade keeps its count when you switch scenes. |
+| S-04 | POLYGRAPH | Four pens scratch smooth ink traces on a scrolling paper strip; sudden spectral change is stamped `ANOMALY` in the margin. |
+| S-05 | EMF SWEEP | A centred radar; blip bearing is the band, distance is its value, one revolution per bar when the tempo is locked. |
+| S-06 | GATE | The archetype's gate; left and right streams flow through it and merge into one as the mix turns mono. |
+| S-07 | EVP RECORDER | A spirit-voice tape recorder; takes and EVP marks are logged on the tape, one meter shows tape tension. |
 | S-08 | SPECTRAL RECORD | The spectrum prints into a falling record of the last six seconds, with beat ticks in the margin. |
-| S-09 | HEX DUMP | A keygen data wall; eight frequency channels print as hex columns, read like a tracker pattern. |
-| S-10 | DESCENT | A shaft with one coil per channel; hits travel down it and wide stereo pulls the shafts apart. |
-| S-11 | CROSSING | A corridor of receding thresholds; each gate replays the waveform from one gate-period earlier. |
-| S-12 | LISSAJOUS | The stereo phase figure (L against R) across the whole window, with ageing traces stamped on the beat. |
-| S-13 | SHUTTER | 43 pairs of jaws close by band value; the L and R waveforms are seen through the gap. |
-| S-14 | WEAVE | Stereo woven on a diagonal; threads join L and R at the same sample, a shuttle crosses on the beat. |
-| S-15 | CONTACTS | A séance contact board; 43 relay contacts chatter on the low hit and a planchette walks the wiring once per bar. |
+| S-09 | CROSSING | A corridor of receding thresholds; each gate replays the waveform from one gate-period earlier. |
+| S-10 | SHUTTER | Costume jaws that answer the channels: left jaws follow L, right jaws follow R, the aperture opens with stereo width. |
 
-<!-- TODO screenshot: scene gallery, e.g. S-02, S-05, S-08, S-10 (docs/img/scenes.png) -->
+<!-- TODO screenshot: scene gallery, e.g. S-02, S-05, S-08, S-09 (docs/img/scenes.png) -->
 
 **Bundled audio** (works with zero setup; the first Play is one click)
 
@@ -153,7 +148,7 @@ Before submitting or pushing, run `node scripts/check-baseline.mjs` (contest com
 ```
 Web Audio graph ──PCM (L/R)──▶ C++ core (WASM) ──draw list──▶ Canvas 2D painter
                                FFT · 43 bands · envelopes · tempo · activation
-                               contest director · show director · face · 15 scenes
+                               contest director · show director · face · 10 scenes
 ```
 
 - A **platform-agnostic C++17 core** is a pure function of (PCM window, dt, parameters, viewport) to a draw list. It never touches audio devices, files, the DOM or the clock. Platform headers inside `core/` are rejected by the baseline check.
@@ -165,7 +160,7 @@ Web Audio graph ──PCM (L/R)──▶ C++ core (WASM) ──draw list──�
 
 | Path | Purpose |
 |------|---------|
-| `core/` | C++ core: analysis, dynamics (activation), costumes, face and stage layouts, 15 scenes, draw list |
+| `core/` | C++ core: analysis, dynamics (activation), costumes, face and stage layouts, 10 scenes, draw list |
 | `web/` | Browser host: Web Audio engine, playlist, canvas painter, control rail, canvas input |
 | `platform/wasm/` | Emscripten bindings and build glue |
 | `scripts/` | Local server, WASM build, compliance check |
@@ -204,7 +199,7 @@ stage, palette slots and draw list):
 - Telemetry bay parts: LO / MD / HI bars, correlation bar, clip LEDs, 7-segment digits
 - Player-face content: transport word and lamp, track cell rules, spectrum scale
 - Wing algorithms (width = channel envelope against fixed edge ticks)
-- Painters behind these scenes: EVP RECORDER, SPECTRAL RECORD, HEX DUMP, DESCENT, CROSSING, LISSAJOUS, SHUTTER, WEAVE, CONTACTS, the X/Y phase square in TELEMETRY, and the radial base radius of CANDLE CIRCLE's ring
+- Painters behind these scenes, each redesigned rather than cloned: EVP RECORDER, SPECTRAL RECORD, CROSSING, SHUTTER, the X/Y phase square in TELEMETRY, and the radial base radius of CANDLE CIRCLE's ring
 
 **Not taken from that project:** its audio analyzer (this project has its own FFT and 43-band
 analysis), anything that recreates the game screen the old project paid homage to, and its fonts,
@@ -233,7 +228,7 @@ GRʷAVE Player（Grave + Wave）是一个"穿着万圣节服装的音乐播放�
 （播放列表、拖拽导入、进度、音量、左右声道电平、实测 BPM），平时是一台冷静的灵异遥测仪器；
 音乐越激烈，它越被"附身"，经过 `DORMANT → AWAKE → MANIFEST → POSSESSED` 四个状态，
 换上四种文化"参赛者"之一的装扮：C-01 西方万圣节、C-02 墨西哥亡灵节、C-03 中国民俗志怪、C-04 日本百鬼夜行。
-**Contest 模式**（按 `C`）让四位参赛者轮流登场。界面包含 15 个可切换的舞台场景。
+**Contest 模式**（按 `C`）让四位参赛者轮流登场。界面包含 10 个可切换的舞台场景。
 
 运行：先用 `scripts/env.ps1` 和 `scripts/build-wasm.ps1` 构建 WASM 核心，再运行 `node scripts/serve.mjs`，
 打开 `http://127.0.0.1:5173`。键盘：`Space` 播放/暂停，`←/→` 快退/快进，`↑/↓` 音量，

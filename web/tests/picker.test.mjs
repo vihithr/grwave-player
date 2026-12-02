@@ -233,7 +233,7 @@ assert.equal(chassis.dataset.archetype, 'C-01');
   const node = (id) => Object.assign(makeEl(id), { hidden: false, focus() { rDoc.activeElement = this; }, contains: () => false });
   const rEls = {
     chassis: makeEl('chassis'), rail: node('rail'), stage: node('stage'), drawer: node('drawer'),
-    'btn-list': node('list'), 'btn-drawer-close': node('close'), messages: Object.assign(node('msgs'), { childElementCount: 0 }),
+    'btn-list': node('list'), 'btn-drawer-close': node('close'), face: Object.assign(node('face'), { isConnected: true }), messages: Object.assign(node('msgs'), { childElementCount: 0 }),
   };
   rEls.drawer.hidden = true;
   const railKids = new Set([rEls['btn-list']]);
@@ -278,6 +278,11 @@ assert.equal(chassis.dataset.archetype, 'C-01');
   assert.equal(rEls.drawer.hidden, true);
   assert.equal(rDoc.activeElement, rEls['btn-list']);
   assert.equal(rDoc.key('Escape'), false, 'Esc with the drawer closed is not consumed');
+  // opened by L with nothing focused: Esc hands focus to the face canvas, so Enter then plays
+  rDoc.activeElement = rDoc.body;
+  rDoc.key('l');
+  rDoc.key('Escape');
+  assert.equal(rDoc.activeElement, rEls.face, 'focus goes to the face, not the LIST button');
   // a press on the stage closes an open drawer
   rDoc.key('L');
   rEls.stage.emit('pointerdown');
@@ -291,10 +296,11 @@ assert.equal(chassis.dataset.archetype, 'C-01');
 
 // -- CanvasInput: hitTest dispatch ----------------------------------------------------------------
 {
-  const { CanvasInput, dispatchHit } = await import('../src/ui/canvas-input.js');
+  const { CanvasInput, dispatchHit, playSelected } = await import('../src/ui/canvas-input.js');
   const calls = [];
   const mkPlayer = (over = {}) => ({
-    index: 1, loading: false, items: [{}, {}, {}],
+    index: 1, cue: -1, loading: false, items: [{}, {}, {}],
+    play: () => calls.push(['resume']),
     engine: { buffer: {}, duration: 200 },
     playIndex: (i) => calls.push(['play', i]),
     togglePlay: () => calls.push(['toggle']),
@@ -350,8 +356,26 @@ assert.equal(chassis.dataset.archetype, 'C-01');
   assert.equal(hits.length, 1, 'touch moves are ignored (only the mouse move above was tested)');
   let prevented = false;
   canvas.emit('keydown', { key: 'Enter', preventDefault() { prevented = true; } });
-  assert.deepEqual(calls.splice(0), [['play', 1]]);
+  assert.deepEqual(calls.splice(0), [['resume']], 'Enter plays the loaded track (never pauses it)');
   assert.ok(prevented);
+  // Enter plays the cue (a track imported while another one played), else loads the current one
+  playSelected(mkPlayer({ cue: 2 }));
+  assert.deepEqual(calls.splice(0), [['play', 2]]);
+  playSelected(mkPlayer({ cue: -1, engine: { buffer: null, duration: 0 } }));
+  assert.deepEqual(calls.splice(0), [['play', 1]]);
+  playSelected(mkPlayer({ cue: 1 }));
+  assert.deepEqual(calls.splice(0), [['resume']], 'a cue on the current track just plays it');
+  // + SUMMON: the add cell opens the host's picker, and is inert without one
+  let opened = 0;
+  assert.equal(dispatchHit({ kind: 'add', index: -1, t: 0 }, mkPlayer(), mcore, () => opened++), 'add');
+  assert.equal(opened, 1);
+  assert.equal(dispatchHit({ kind: 'add', index: -1, t: 0 }, mkPlayer(), mcore), 'none');
+  const addCanvas = makeEl('c3');
+  addCanvas.getBoundingClientRect = () => ({ left: 0, top: 0 });
+  new CanvasInput(addCanvas, { hitTest: () => ({ kind: 'add', index: -1, t: 0 }) }, mkPlayer(), { onAdd: () => opened++ });
+  addCanvas.emit('click', { clientX: 5, clientY: 5 });
+  assert.equal(opened, 2, 'a click on + SUMMON opens the picker');
+  assert.deepEqual(calls, []);
   const inert = new CanvasInput(makeEl('c2'), {}, mkPlayer());
   inert.canvas.getBoundingClientRect = () => ({ left: 0, top: 0 });
   inert.canvas.emit('click', { clientX: 1, clientY: 1 });

@@ -23,6 +23,11 @@ struct ActivationOut {
     float width = 0.0f;
     float follow = 0.0f;            // A: slow follower of drive (debug / tests)
     float cooldown = 0.0f;          // seconds left before POSSESSED may re-enter
+    // Song lifecycle (final wave): the track-relative loudness read from the overview, 0 without one.
+    float profile = 0.0f;           // profile drive 0..1 at the playhead (the track's own scale)
+    float profile_conf = 0.0f;      // 0..1, 0 = no overview / flat dynamics / duration mismatch
+    float profile_top = 0.0f;       // 1 while the playhead is in the track's loudest ~8 %
+    float profile_range_db = 0.0f;  // percentile 10..95 spread of the track's peak profile (debug)
 };
 
 class Activation {
@@ -34,8 +39,16 @@ public:
     // (missing analysis is silence), and non-finite values are treated as 0.
     // playing: false when paused or stopped (drive is forced to 0 so the state releases).
     // phrase_lift: Features::phrase_lift (0.5 = flat); a building phrase pushes the drive up, a fading one down.
+    // position_s / duration_s (final wave): the host's playhead and the track length, used to read the overview
+    // profile; position_s < 0 or duration_s <= 0 = unknown (no profile).
     void step(const float* bands, const float* levels, float dt, bool playing, bool reduced_motion,
-              const ActivationParams& p, float phrase_lift = 0.5f);
+              const ActivationParams& p, float phrase_lift = 0.5f, float position_s = -1.0f, float duration_s = 0.0f);
+
+    // Song lifecycle: the whole-track overview ([peakL, peakR] x points, 0..1) for a track of length duration_s
+    // (0 = take the length from the first step). Survives reset(); points <= 0 clears it. The profile is only used
+    // while step() sees a duration within 1 % (or 0.5 s) of the one given here, so a stale overview never scales
+    // another track.
+    void set_profile(const float* pairs, int points, float duration_s);
 
     const ActivationOut& out() const { return out_; }
 
@@ -43,6 +56,8 @@ private:
     void update_signals(const float* bands, const float* levels, float dt, bool playing,
                         const ActivationParams& p, float phrase_lift);
     void update_machine(float dt, bool playing, bool reduced_motion, const ActivationParams& p);
+    void build_profile(const ActivationParams& p);
+    void read_profile(const ActivationParams& p, float position_s, float duration_s);
 
     ActivationOut out_;
     float energy_avg_ = 0.0f;
@@ -65,6 +80,19 @@ private:
     float flash_t_ = 0.0f;        // seconds of flash left
     float flash_gap_ = 0.0f;      // seconds until the next flash may start
     float reveal_[2] = {0.0f, 0.0f};
+
+    // Song lifecycle profile (kept across reset()).
+    static constexpr int kProfileMax = 1024;   // = face::kOverviewMaxPoints
+    float prof_raw_[kProfileMax] = {};         // peak dB per overview point
+    float prof_sm_[kProfileMax] = {};          // causal mean over profile_window_s
+    int prof_n_ = 0;
+    float prof_dur_ = 0.0f;
+    bool prof_built_ = false;
+    float prof_db_[5] = {};                    // anchors: min, lo, mid, top percentile, max (dB)
+    float prof_range_db_ = 0.0f;
+    float prof_level_ = 0.0f, prof_conf_ = 0.0f;   // this frame
+    bool prof_top_ = false;
+    float prof_top_t_ = 0.0f;                  // seconds left of the held loudest-section flag
 };
 
 }  // namespace grwave

@@ -53,8 +53,11 @@ Geo fit(Rect vp, float dpr) {
     g.dpr = dpr > 0.0f && dpr == dpr ? dpr : 1.0f;
     g.hair = 1.0f / g.dpr;
     if (!(vp.w >= 32.0f && vp.h >= 18.0f)) return g;
-    g.u = minf(vp.w / kW, vp.h / kH);
-    const float w = kW * g.u, h = kH * g.u;
+    // A narrow upright viewport (a phone in portrait) gets the stacked 480-unit face: the landscape
+    // face would letterbox to a third of the screen with ~4 px type (QA #7).
+    if (vp.h > 1.2f * vp.w && vp.w < 600.0f) g.lay = portrait_rects(vp.h * (480.0f / vp.w));
+    g.u = minf(vp.w / g.lay.w, vp.h / g.lay.h);
+    const float w = g.lay.w * g.u, h = g.lay.h * g.u;
     g.st = Rect{g.snap(vp.x + 0.5f * (vp.w - w)), g.snap(vp.y + 0.5f * (vp.h - h)), w, h};
     // Face type: 1.5 units rounds to 2 device px per font pixel from about u = 1.0 (a 1280 x 720
     // window letterboxes the stage at u ~ 1.33), 3 px at 1920 x 1080; a 7-px line stays inside the
@@ -68,11 +71,57 @@ Geo fit(Rect vp, float dpr) {
 
 Rect body(const Geo& g) {
     // The face's stage window, snapped inward to whole device pixels.
-    const float x0 = std::ceil(g.sx(face::kWindow.x) * g.dpr) / g.dpr;
-    const float y0 = std::ceil(g.sy(face::kWindow.y) * g.dpr) / g.dpr;
-    const float x1 = std::floor(g.sx(face::kWindow.right()) * g.dpr) / g.dpr;
-    const float y1 = std::floor(g.sy(face::kWindow.bottom()) * g.dpr) / g.dpr;
+    const Rect& w = g.lay.window;
+    const float x0 = std::ceil(g.sx(w.x) * g.dpr) / g.dpr;
+    const float y0 = std::ceil(g.sy(w.y) * g.dpr) / g.dpr;
+    const float x1 = std::floor(g.sx(w.right()) * g.dpr) / g.dpr;
+    const float y1 = std::floor(g.sy(w.bottom()) * g.dpr) / g.dpr;
     return Rect{x0, y0, maxf(0.0f, x1 - x0), maxf(0.0f, y1 - y0)};
+}
+
+float scene_u(const Geo& g) { return g.u * minf(1.0f, g.lay.window.w / kLandscape.window.w); }
+
+float scene_px(const Geo& g) {
+    if (!g.lay.portrait) return g.px;
+    return device_px(1.5f, scene_u(g), g.dpr);
+}
+
+FaceRects portrait_rects(float h_avail) {
+    FaceRects r;
+    r.portrait = true;
+    r.w = 480.0f;
+    const float base = 686.0f;   // stacked face with a 464 x 261 window and 16-unit list rows
+    float extra = h_avail > base ? h_avail - base : 0.0f;
+    // The window grows a little (scenes are composed for a wide window), then the list rows; the rest
+    // is letterbox (the stage is centred).
+    const float win_extra = minf(extra, 40.0f);
+    extra -= win_extra;
+    const float row_extra = minf(extra / 6.0f, 10.0f);
+    const float cell = 16.0f + row_extra;
+    float y = 0.0f;
+    r.header = Rect{0.0f, 0.0f, 480.0f, 24.0f};
+    r.rail_top = Rect{8.0f, 24.0f, 464.0f, 6.0f};
+    r.tab = Rect{8.0f, 32.0f, 464.0f, 13.0f};
+    r.window = Rect{8.0f, 45.0f, 464.0f, 261.0f + win_extra};
+    y = r.window.bottom() + 4.0f;
+    r.wing_l = Rect{8.0f, y, 464.0f, 14.0f};   // one bar: L grows left from the centre, R grows right
+    r.wing_r = r.wing_l;
+    r.wing_label_h = 0.0f;
+    y += 18.0f;
+    r.strip = Rect{8.0f, y, 464.0f, 90.0f};
+    r.plot = Rect{12.0f, y + 3.0f, 456.0f, 62.0f};
+    y += 92.0f;
+    r.rail_bottom = Rect{8.0f, y, 464.0f, 5.0f};
+    y += 6.0f;
+    r.now_y = y + 4.0f;
+    r.overview = Rect{8.0f, y + 18.0f, 464.0f, 24.0f};
+    r.bay = Rect{8.0f, y + 48.0f, 464.0f, 83.0f};
+    r.list = Rect{8.0f, y + 136.0f, 464.0f, 6.0f * cell + 5.0f * 4.0f};
+    r.list_cols = 1;
+    r.list_rows = 6;
+    r.h = r.list.bottom() + 8.0f;
+    r.footer = Rect{0.0f, y, 480.0f, r.h - y};
+    return r;
 }
 
 // ------------------------------------------------------------------------------------- backdrop
@@ -205,7 +254,9 @@ void overlay(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, cons
     // Standby, or paused mid-track (the scene stays, the plate says why the levels read -INF).
     if ((sh.phase == kPhaseIdle && f.state != 1) || (sh.phase == kPhaseLive && f.state == 2)) {
         // A small plate centred on the body, on a screen backing so it never reads over scene lines.
-        const char* s = f.state == 2 ? "HOLD  //  SIGNAL PAUSED" : "STANDBY  //  SUMMON A TRACK";
+        const char* s = f.state == 2                                   ? "HOLD  //  SIGNAL PAUSED"
+                        : (f.title_len > 0 && f.duration_s > 0.0f) ? "STOPPED  //  PRESS PLAY"
+                                                                     : "STANDBY  //  SUMMON A TRACK";
         const float w = pixel_font::width(s, g.px) + 16.0f * u, h = 7.0f * g.px + 10.0f * u;
         const Rect pl = g.rect((b.cx() - g.st.x) / u - 0.5f * w / u, (b.cy() - g.st.y) / u - 0.5f * h / u, w / u, h / u);
         dl.set_color(kSlotScreen, 0.92f);
@@ -218,15 +269,34 @@ void overlay(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, cons
     if (sh.card_t < 1.0f && sh.phase == kPhaseLive) {
         const float a = 1.0f - smooth01((sh.card_t - 0.6f) / 0.4f);
         const float x = b.x + 14.0f * u, y = b.y + 12.0f * u;
+        // rows from the real font heights (the name used to start inside the code line at small scales)
+        const float ny = g.snap(y + 7.0f * g.px + 4.0f * u);       // name (big type)
+        const float rule_y = g.snap(ny + 8.5f * g.px_big);         // growing underline
+        const float ry = g.snap(rule_y + 4.0f * u);                // READOUT line
+        {   // opaque plate over the window's top-left corner, where scenes keep their own header row:
+            // the card covers that row while it shows instead of overprinting it (QA #4)
+            Line rd;
+            rd.t.append("READOUT ");
+            rd.t.append(scene.readout);
+            const float tw = maxf(maxf(pixel_font::width(scene.code, g.px), pixel_font::width(scene.name, g.px_big)),
+                                  pixel_font::width(rd.str(), g.px));
+            const float pw = g.snap(28.0f * u + tw);                                     // 14 u each side
+            const float ph = g.snap(ry + 7.0f * g.px + 6.0f * u - b.y);                 // 12 u top, 6 u bottom
+            dl.set_color(kSlotScreen, 0.96f * a);
+            dl.rect(b.x, b.y, pw, ph);
+            dl.set_color(k.r1 > 0.05f ? k.acc(kAccent) : kSlotInkDim, 0.7f * a);
+            dl.rect(b.x, b.y + ph, pw, g.hair);
+            dl.rect(b.x + pw, b.y, g.hair, ph + g.hair);
+        }
         txt(dl, f, x, y, g.px, kSlotHudDim, a, scene.code);
-        const float w = txt(dl, f, x, y + 10.0f * u, g.px_big, kSlotHud, a, scene.name);
+        const float w = txt(dl, f, x, ny, g.px_big, kSlotHud, a, scene.name);
         dl.set_color(k.r1 > 0.05f ? k.acc(kAccent) : kSlotPrimary, 0.8f * a);
         const float grow = k.reduced ? 1.0f : smooth01(sh.card_t / 0.25f);
-        dl.line(x, y + 10.0f * u + 9.0f * g.px_big, x + w * grow, y + 10.0f * u + 9.0f * g.px_big, g.hair);
+        dl.line(x, rule_y, x + w * grow, rule_y, g.hair);
         Line ln;
         ln.t.append("READOUT ");
         ln.t.append(scene.readout);
-        txt(dl, f, x, y + 14.0f * u + 9.0f * g.px_big, g.px, kSlotHudDim, a, ln.str());
+        txt(dl, f, x, ry, g.px, kSlotHudDim, a, ln.str());
     }
 }
 

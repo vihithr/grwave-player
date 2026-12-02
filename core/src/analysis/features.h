@@ -53,6 +53,9 @@ struct Features {
     // Transport facts the core derived this frame.
     bool  playing;        // host state == playing
     bool  jumped;         // true on the frame a seek / discontinuity cleared histories
+
+    // ---- Phase 2c final wave (workstream L)
+    float kick_now;       // 0..1 instantaneous low attack from the newest ~6 ms of the window; no smoothing, low_hit takes it as its rising edge
 };
 
 void features_reset(Features& f);
@@ -73,6 +76,13 @@ public:
 
     // Sample rate of the raw window (loudness filters). Idempotent; default 48000.
     void set_sample_rate(int sr);
+
+    // True when step() with these arguments would treat the playhead as a seek, so the caller can clear its own
+    // followers before analysing the new audio. Does not change state.
+    bool detect_jump(bool playing, float position_s) const;
+
+    // True for ~0.1 s after a seek: the input window is stale, the caller feeds silence.
+    bool seek_hold() const { return seek_hold_ > 0.0f; }
 
 private:
     struct Biquad {
@@ -106,7 +116,12 @@ private:
     float open_e_ = 0.0f, open_t_ = 0.0f;
     float settle_ = 0.15f;          // seconds after a reset / seek before loudness is measured
     int sample_rate_ = 0;
-    Biquad shelf_, hpf_;
+    Biquad shelf_, hpf_, kick_lp_;   // kick_lp_: ~150 Hz low pass of the fast kick path
+    float seek_hold_ = 0.0f;
+    float ref_kick_ = 0.0f;          // recent strongest kick rise (10 s release)
+    float kick_fast(const float* l, const float* r, int n, float dt);
+    double kick_s1_ = 0.0, kick_s2_ = 0.0;   // streaming state of the fast kick path (filter, fast / slow follower)
+    float env_fast_ = 0.0f, env_slow_ = 0.0f;
     float last_pos_ = 0.0f;
     bool pos_seen_ = false;
     TempoTracker tempo_;
