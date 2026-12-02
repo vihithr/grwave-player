@@ -11,8 +11,9 @@
 //   history          rows pushed at 15 rows/s (dynamics/history.h), newest at the top; frozen on pause,
 //                    cleared on seek / track change
 //   beat / downbeat  margin tick on the printed row (long + bar number on a locked downbeat)
-//   kick (kit::Kick) print-head line slams 1 -> 4 px, feed markers drive 24 units in and double; each kick
-//                    is printed as a hot rule over the low quarter of its row and falls with the record
+//   kick (kit::Kick) print-head bar slams 1 -> 6 px and 4 units down, feed markers drive 24 units in and
+//                    double, the fresh paper dents 9 units under the head and the newest rows print thick;
+//                    each kick is printed as a hot rule over the low quarter of its row and falls with the record
 //   env_l / env_r    L/R meter columns with peak tick and clip latch; corr -> COR readout
 // States: DORMANT base slots (grid / secondary / primary / ink), AWAKE the steps move to the archetype
 // accents, MANIFEST the cap glyph is the stylus on the print head and the corner glyph frames the record,
@@ -140,10 +141,11 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     // ---- print head: hot line with feed markers that close in on a kick
     {
         // a kick slams the head 1 -> 4 px and drives the feed markers 24 units in, twice their size
-        const float hw = kick > 0.08f ? maxf(2.0f * hair, kit::snap((1.0f + 3.0f * kick) * u, hair))
+        // and the bar itself slams down onto the paper (bottom edge follows the dent)
+        const float hw = kick > 0.08f ? maxf(2.0f * hair, kit::snap((1.0f + 5.0f * kick) * u, hair))
                                       : kit::kick_width(0.0f, hair, u);
         k.color(dl, k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk, 1.0f);
-        dl.rect(rec.x, head_y - 0.5f * hw, rec.w, hw);
+        dl.rect(rec.x, head_y - 0.5f * hw + kit::snap(4.0f * u * kick, hair), rec.w, hw);
         const float in = 2.0f * u + 24.0f * u * kick;
         const float tri = (4.0f + 4.0f * kick) * u;
         const float l[6] = {rec.x + in, head_y - tri, rec.x + in + tri, head_y, rec.x + in, head_y + tri};
@@ -167,6 +169,11 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     // ---- the record: rows newest at the top, sliding down by the ring's own fractional phase
     {
         const float frac = clamp01(m.ring.phase) * row_h;
+        // a kick: the head presses the fresh paper down (a dent 9 units deep at the head, easing out over
+        // ~14 rows) and the newest rows print thick (up to 2.6 x); both spring back with the kick
+        const float dent0 = 9.0f * u * kick;
+        auto dent = [&](int r) { return dent0 * std::exp(-static_cast<float>(r) / 14.0f); };
+        auto thick = [&](int r) { return r < 6 ? 1.0f + 1.6f * kick * (1.0f - 0.15f * static_cast<float>(r)) : 1.0f; };
         dl.clip_reset();
         dl.clip_rect(c.clip.x, c.clip.y, c.clip.w, c.clip.h);
         dl.clip_rect(wf.x, wf.y, wf.w, wf.h);
@@ -177,9 +184,9 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
             k.color(dl, step_slot(k, st), step_alpha(k, st));
             for (int r = 0; r < n; ++r) {
                 const uint8_t* row = m.ring.row(r);
-                const float y = wf.y + static_cast<float>(r) * row_h + frac;
+                const float y = wf.y + static_cast<float>(r) * row_h + frac + dent(r);
                 if (y >= wf.bottom()) break;
-                const float h = maxf(hair, row_h * 0.78f);
+                const float h = maxf(hair, row_h * 0.78f * thick(r));
                 int b = 0;
                 while (b < kBandCount) {
                     if (step_of(row[b]) != st) {
@@ -204,7 +211,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
             const uint8_t flag = row[kBandCount] & 3;
             const bool kicked = (row[kBandCount] & kKickBit) != 0;
             if (!flag && !kicked) continue;
-            const float y = kit::snap(wf.y + static_cast<float>(r) * row_h + frac, hair);
+            const float y = kit::snap(wf.y + static_cast<float>(r) * row_h + frac + dent(r), hair);
             if (y >= wf.bottom()) break;
             if (kicked) {   // the kick is printed over the low quarter of the record: the drum pattern reads back
                 // ink, not the record's own heat colours: the low bands are the hottest part of the print

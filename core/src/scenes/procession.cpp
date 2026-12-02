@@ -4,7 +4,8 @@
 // Phase 2c: once the tempo locks (bpm_conf >= 0.5) the parade travels one stride per beat, every figure's
 // footfall lands on the beat (shared gait pulled onto beat_phase, never jumping), a new marcher enters on
 // each downbeat and a footfall mark per beat (taller on the bar) rides the ground; low_hit steps the
-// horizon 1 -> 3 px. Unlocked it falls back to onset beats and flux pace. Pause freezes, seek drops the parade.
+// horizon 1 -> 3 px; a kick (kit::Kick) shakes the whole ground 5 units down and back, stamps the ground
+// layers into a V and every marcher stamps (hops). Unlocked it falls back to onset beats and flux pace. Pause freezes, seek drops the parade.
 // States: DORMANT hollow specimen markers on a ruled horizon; AWAKE a faint backlit screen,
 // filled silhouettes; MANIFEST the screen opens, figures take the archetype bar form / cap glyph,
 // the rail pattern hangs over the screen; POSSESSED the archetype emblem rises as a giant shadow
@@ -416,8 +417,9 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     // ---- the backlit screen (AWAKE and up). It opens taller with each state.
     const float open = clamp01(0.45f * k.r1 + 0.35f * k.r2 + 0.2f * k.surge) * enter;
     const float sx = B.x + 0.04f * B.w, sw = 0.92f * B.w;
+    // a kick rattles the screen: its top edge and the rail hanging from it jump 5 units and settle
     const float sh = B.h * 0.64f * open;
-    const float st = hz - sh;
+    const float st = hz - sh - 5.0f * u * kit::shock(s.kk) * (fr.reduced_motion ? 0.4f : 1.0f) * open;
     if (open > 0.01f) {
         k.color(dl, kSlotInkDim, 0.10f * k.r1 * (1.0f - k.r2));
         dl.rect(sx, st, sw, sh);
@@ -458,29 +460,32 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     }
 
     // ---- horizon: one line, a ruler beneath it (clinical), accent seeping in
+    // a kick shakes the whole ground: horizon, ruler, layers and footfall marks drop 5 units and
+    // bounce back (overshoot) while the marchers stamp (hop) above it
     {
+        const float hg = hz + 5.0f * u * kit::shock(s.kk) * (fr.reduced_motion ? 0.4f : 1.0f);
         const float half = 0.5f * B.w * smooth01(minf(1.0f, c.cut_t * 1.6f));
         const float hw = kick > 0.08f ? maxf(2.0f * hair, kit::snap((1.0f + 4.0f * kick) * u, hair))
                                       : kit::kick_width(0.0f, hair, u);   // the horizon slams 1 -> 5 px on a kick
         k.color(dl, kSlotInkDim, 0.85f);
-        dl.rect(B.cx() - half, kit::snap(hz - 0.5f * hw, hair), 2.0f * half, hw);
+        dl.rect(B.cx() - half, kit::snap(hg - 0.5f * hw, hair), 2.0f * half, hw);
         if (k.r1 > 0.01f) {
             k.color(dl, k.acc(kick > 0.08f ? kAccentHot : kAccent), 0.8f * k.r1);
-            dl.rect(B.cx() - half, kit::snap(hz - 0.5f * hw, hair), 2.0f * half, hw);
+            dl.rect(B.cx() - half, kit::snap(hg - 0.5f * hw, hair), 2.0f * half, hw);
         }
         const float pitch = 12.0f * u;
         const int n = static_cast<int>(2.0f * half / pitch);
         if (n >= 2) {
             k.color(dl, kSlotInkDim, 0.5f);
-            shapes::tick_scale(dl, B.cx() - half, hz, static_cast<float>(n) * pitch, false, n, 10, 2.5f * u, 6.0f * u, 1, hair);
+            shapes::tick_scale(dl, B.cx() - half, hg, static_cast<float>(n) * pitch, false, n, 10, 2.5f * u, 6.0f * u, 1, hair);
         }
         // two ground layers, flat at rest; a kick stamps them down into a wide V under the parade (shock)
         k.color(dl, kSlotGrid, 0.9f);
-        const float g1 = hz + 0.09f * B.h;
+        const float g1 = hg + 0.09f * B.h;
         if (kick_s > 0.02f) {
             const float vw = 0.28f * B.w;
             for (int layer = 0; layer < 2; ++layer) {
-                const float gy = layer ? hz + 0.17f * B.h : g1;
+                const float gy = layer ? hg + 0.17f * B.h : g1;
                 const float dip = (layer ? 0.035f : 0.06f) * B.h * kick_s;
                 const float gxy[8] = {B.x, gy, B.cx() - vw, gy, B.cx(), gy + dip, B.cx() + vw, gy};
                 const float gxy2[4] = {B.cx() + vw, gy, B.right(), gy};
@@ -490,7 +495,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
             }
         } else {
             dl.line(B.x, g1, B.right(), g1, hair);
-            dl.line(B.x, hz + 0.17f * B.h, B.right(), hz + 0.17f * B.h, hair);
+            dl.line(B.x, hg + 0.17f * B.h, B.right(), hg + 0.17f * B.h, hair);
         }
         // the beat grid: one footfall mark per beat on the first layer, travelling with the parade;
         // a downbeat mark stands taller (the bar)
@@ -533,8 +538,8 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         if (edge <= 0.01f) continue;
         ++marchers;
         const float a_marker = (1.0f - k.r2) * edge;
-        // kick: every figure hops (overshoot and land), the leaders a little later than the tail
-        const float hop = kick_s * (6.0f * u + 0.08f * H) * (0.8f + 0.4f * f.seed);
+        // kick: every figure stamps (hops, overshoots and lands)
+        const float hop = kick_s * (9.0f * u + 0.12f * H) * (0.8f + 0.4f * f.seed);
         const Ctx cf{dl, fr, k, u, hz - hop, glow, unit(ft.high), B.x};
         if (a_marker > 0.01f) {
             marker(cf, f, fx, H, a_marker, k.r1);

@@ -8,7 +8,8 @@
 // Feature -> visual:
 //   position / duration   left (supply) reel radius shrinks, right (take-up) reel grows: progress is physical
 //   low_hold, low_hit     reel rotor speed = elastic clock (base + hold + hit), frozen on pause
-//   kick (kit::Kick)      tape head slams 10 units down and widens, head gap lights 3 px; the tape snaps taut
+//   kick (kit::Kick)      tape head slams 10 units down and widens, head gap lights 3 px; the tape snaps taut,
+//                         both reels jolt up and lurch a third of a window forward, the free tape spans whip
 //   scope traces          the newest trace is printed onto the tape behind the head (amplitude = sample)
 //   env_l / env_r         PPM bars (48 cells, length = envelope; rms fallback before the bus lands)
 //   env_peak_l / _r       peak cell held; clip_l / clip_r latch lamps
@@ -241,8 +242,12 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     const float ly = deck.y + deck.h * 0.44f;
     const float lx = deck.x + deck.w * 0.20f, rx = deck.right() - deck.w * 0.20f;
     // prior DECK radii 52 - 20 p / 32 + 20 p (of 52)
-    const Reel left{lx, ly, Rmax * (1.0f - 0.385f * p), Rmax * 0.38f};
-    const Reel right{rx, ly, Rmax * (0.615f + 0.385f * p), Rmax * 0.38f};
+    // a kick jolts both reels: they jump 4 units up and settle (overshoot), their windows lurch a third of a
+    // window forward, and the free tape between reel and guide whips (visual only: clocks are untouched)
+    const float sh = kit::shock(m.kk) * (k.reduced ? 0.4f : 1.0f);
+    const float jy = -4.0f * u * sh;
+    const Reel left{lx, ly + jy, Rmax * (1.0f - 0.385f * p), Rmax * 0.38f};
+    const Reel right{rx, ly + jy, Rmax * (0.615f + 0.385f * p), Rmax * 0.38f};
 
     // deck bay frame + archetype corners
     k.color(dl, kSlotInkDim, 0.5f * enter);
@@ -262,10 +267,27 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     const float hy = gy + drop;
     const int tslot = k.surge > 0.02f ? k.acc(kAccentHot) : (k.r1 > 0.01f ? k.acc(kAccent) : kSlotInk);
     {
-        const float path[10] = {left.cx, left.cy + left.r, g1x, gy, hx, hy, g2x, gy, right.cx, right.cy + right.r};
+        // free spans reel -> guide bow out on a kick (the tape whips), opposite ways on the two sides
+        constexpr int kSpan = 12;
+        float path[2 * (2 * kSpan + 3)];
+        int n = 0;
+        auto span = [&](float x0, float y0, float x1, float y1, float bow) {
+            const float dx = x1 - x0, dy = y1 - y0, len = maxf(1e-3f, std::sqrt(dx * dx + dy * dy));
+            for (int i = 0; i <= kSpan; ++i) {
+                const float t = static_cast<float>(i) / kSpan;
+                const float b = bow * std::sin(kPi * t) * std::cos(1.5f * kPi * t);
+                path[n++] = x0 + dx * t - dy / len * b;
+                path[n++] = y0 + dy * t + dx / len * b;
+            }
+        };
+        const float whip = 10.0f * u * sh;
+        span(left.cx, left.cy + left.r, g1x, gy, whip);
+        path[n++] = hx;
+        path[n++] = hy;
+        span(g2x, gy, right.cx, right.cy + right.r, -whip);
         if (k.surge > 0.02f) dl.set_glow(0.6f * k.surge);
         k.color(dl, tslot, 0.75f);
-        dl.polyline(maxf(hair, 1.0f * u), 5, path);
+        dl.polyline(maxf(hair, (1.0f + 1.5f * minf(1.0f, m.kick)) * u), n / 2, path);
         dl.set_glow(0.0f);
     }
     // the recorded signal rides the tape from the head to the take-up guide
@@ -335,8 +357,9 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         k.color(dl, hot ? (k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotWarn) : kSlotInkDim, hot ? 1.0f : 0.6f);
         dl.rect(hx - 0.5f * w1 + hair, hy + 1.0f * u, w1 - 2.0f * hair, maxf(hair, kit::snap((hot ? 3.0f : 1.0f) * u, hair)));
     }
-    draw_reel(dl, k, f, left, Rmax, m.spin.t, hair, u);
-    draw_reel(dl, k, f, right, Rmax, m.spin.t, hair, u);
+    const float lurch = 0.7f * minf(1.0f, m.kick);   // radians: a third of a window pitch
+    draw_reel(dl, k, f, left, Rmax, m.spin.t + lurch, hair, u);
+    draw_reel(dl, k, f, right, Rmax, m.spin.t + lurch, hair, u);
     // a kick knocks a ring off each spool: 3 px at the flange, thinning as it leaves (at most 8 units out)
     if (m.kick > 0.05f && m.kk.amp > 0.0f) {
         const float kt = clamp01(1.0f - m.kick / (m.kk.amp * (k.reduced ? 0.4f : 1.0f)));

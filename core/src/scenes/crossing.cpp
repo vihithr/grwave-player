@@ -16,7 +16,11 @@
 //   scope (live)            nearest gate's trace: excursion = sample (signed square), L / R in alternating sectors
 //   scope (snapshots)       gate j behind the nearest replays the snapshot taken j gate births ago
 //   low_hold / low_hit      travel speed (gates/s), elastic clock; locked: one gate per bar
-//   kick (kit::Kick)        nearest rim hot and 1 -> 3 px, nearest gate pushed 5 % closer
+//   kick (kit::Kick)        the corridor lurches up to 0.7 of a gate spacing towards you (every gate grows,
+//                           settling in ~0.2 s), the nearest rim turns hot and thickens by up to 4 units
+//   depth                   perspective: gate size = 1 / distance (24 gates, 1.14x per spacing), rim weight and
+//                           alpha fall with distance, rails converge on the vanishing point; the nearest gate
+//                           fills 76 .. 88 % of the window height and the one leaving sweeps out past the edges
 //   band[b]                 eight vertex marks on the two nearest gates: cross arm = band value, hot > 0.72
 //   pan                     vanishing point +-6 units
 // States: DORMANT octagon gates in data slots, slowly turning; AWAKE the archetype threshold in accents
@@ -39,7 +43,9 @@ namespace {
 
 using kit::Line;
 
-constexpr int kGates = 6;          // gates in flight
+constexpr int kGates = 24;         // gates in flight behind the one leaving past the camera
+constexpr float kZ0 = 7.0f;        // camera distance (in gate spacings) of the nearest gate at its largest:
+                                   // consecutive gates differ by (kZ0 + 1) / kZ0 = 1.14 in size
 constexpr int kSnaps = 8;          // waveform snapshots (one per gate birth)
 constexpr int kMaxV = 28;          // contour vertices
 constexpr int kMarks = 8;
@@ -149,7 +155,8 @@ void at(const Contour& c, float t, float* x, float* y) {
 
 struct Gate {
     float s;      // half-height in px
-    float u;      // 0 far .. 1 leaving
+    float q;      // size relative to the nearest gate at its largest (depth cue: 1 near .. ~0.2 far)
+    float lw;     // rim width
     float a;      // alpha
     float rot;    // radians (octagon only)
     long age;     // birth index
@@ -166,7 +173,28 @@ struct View {
     }
 };
 
-void structure(DrawList& dl, const forms::Look& k, const View& v, int form, float la, float fa, float hair, float u) {
+// Segment x0,y0 -> x1,y1 clipped to R (Liang-Barsky); nothing when it misses R.
+void clipped_line(DrawList& dl, const Rect& R, float x0, float y0, float x1, float y1, float lw) {
+    const float dx = x1 - x0, dy = y1 - y0;
+    float t0 = 0.0f, t1 = 1.0f;
+    const float p[4] = {-dx, dx, -dy, dy};
+    const float q[4] = {x0 - R.x, R.right() - x0, y0 - R.y, R.bottom() - y0};
+    for (int i = 0; i < 4; ++i) {
+        if (std::fabs(p[i]) < 1e-6f) {
+            if (q[i] < 0.0f) return;
+            continue;
+        }
+        const float r = q[i] / p[i];
+        if (p[i] < 0.0f) t0 = maxf(t0, r);
+        else t1 = minf(t1, r);
+        if (t0 > t1) return;
+    }
+    dl.line(x0 + dx * t0, y0 + dy * t0, x0 + dx * t1, y0 + dy * t1, lw);
+}
+
+// q: gate size relative to the nearest (depth); rw: the gate's rim width. Near gates carry the full figure.
+void structure(DrawList& dl, const forms::Look& k, const View& v, int form, float la, float fa, float q, float rw,
+               float hair, float u) {
     auto rect_poly = [&](float x0, float y0, float x1, float y1, bool fill, float lw) {
         float q[10];
         v.p(x0, y0, &q[0], &q[1]);
@@ -179,18 +207,30 @@ void structure(DrawList& dl, const forms::Look& k, const View& v, int form, floa
         else dl.polyline(lw, 5, q);
     };
     const float lw = maxf(hair, kit::snap(1.0f * u, hair));
+    const float sw = maxf(hair, kit::snap(0.6f * rw, hair));   // structure lines follow the rim's depth weight
+    const bool full = q > 0.75f;                                // the two nearest gates carry the whole figure
     switch (form) {
-        case kFieldAlchemy: {   // inscribed triangle, nodes at the cardinal points
-            k.color(dl, k.acc(kAccent), 0.5f * la);
-            float t[8];
-            for (int i = 0; i < 3; ++i) {
-                const float a = -0.5f * kPi + kTau * static_cast<float>(i) / 3.0f;
-                v.p(0.92f * std::cos(a), 0.92f * std::sin(a), &t[2 * i], &t[2 * i + 1]);
+        case kFieldAlchemy: {   // inscribed triangle, nodes at the cardinal points; near: hexagram + inner circle
+            k.color(dl, k.acc(kAccent), (full ? 0.8f : 0.5f) * la);
+            for (int tri = 0; tri < (full ? 2 : 1); ++tri) {
+                float t[8];
+                for (int i = 0; i < 3; ++i) {
+                    const float a = (tri ? 0.5f : -0.5f) * kPi + kTau * static_cast<float>(i) / 3.0f;
+                    v.p(0.92f * std::cos(a), 0.92f * std::sin(a), &t[2 * i], &t[2 * i + 1]);
+                }
+                t[6] = t[0];
+                t[7] = t[1];
+                dl.polyline(sw, 4, t);
             }
-            t[6] = t[0];
-            t[7] = t[1];
-            dl.polyline(hair, 4, t);
-            if (fa > 0.01f) {
+            if (full) {   // the inner circle touches the triangles' sides
+                float c[2 * 25];
+                for (int i = 0; i <= 24; ++i) {
+                    const float a = kTau * static_cast<float>(i) / 24.0f;
+                    v.p(0.46f * std::cos(a), 0.46f * std::sin(a), &c[2 * i], &c[2 * i + 1]);
+                }
+                dl.polyline(sw, 25, c);
+            }
+            if (fa > 0.01f && full) {
                 for (int i = 0; i < 4; ++i) {
                     const float a = 0.5f * kPi * static_cast<float>(i);
                     k.color(dl, k.acc(i % 2 ? kAccent3 : kAccent2), fa);
@@ -201,7 +241,22 @@ void structure(DrawList& dl, const forms::Look& k, const View& v, int form, floa
             break;
         }
         case kFieldSunburst: {   // marigold flowers along the arch head, festive colours in turn
-            if (fa <= 0.01f) break;
+            if (full) {   // the inner arch line: posts and head, so the arch reads before the flowers open
+                float d[2 * 15];
+                int nd = 0;
+                v.p(-0.68f, 1.0f, &d[0], &d[1]);
+                nd = 1;
+                for (int i = 0; i <= 12; ++i) {
+                    const float a = kPi + kPi * static_cast<float>(i) / 12.0f;
+                    v.p(0.68f * std::cos(a), -0.2f + 0.68f * std::sin(a), &d[2 * nd], &d[2 * nd + 1]);
+                    ++nd;
+                }
+                v.p(0.68f, 1.0f, &d[2 * nd], &d[2 * nd + 1]);
+                ++nd;
+                k.color(dl, k.acc(kAccent2), 0.6f * la);
+                dl.polyline(sw, nd, d);
+            }
+            if (fa <= 0.01f || q < 0.6f) break;
             static const int kCol[3] = {kAccent, kAccent2, kAccent3};
             const float ds = maxf(hair * 2.0f, 0.09f * v.s);
             for (int cc = 0; cc < 3; ++cc) {
@@ -219,7 +274,7 @@ void structure(DrawList& dl, const forms::Look& k, const View& v, int form, floa
         }
         case kFieldLuopan: {   // inner frame and seal stamps in the corners
             k.color(dl, k.acc(kAccent2), 0.6f * la);
-            rect_poly(-1.28f, -0.88f, 1.28f, 0.88f, false, hair);
+            rect_poly(-1.28f, -0.88f, 1.28f, 0.88f, false, sw);
             if (fa > 0.01f) {
                 k.color(dl, k.acc(kAccent), fa);
                 for (int sx = -1; sx <= 1; sx += 2)
@@ -246,10 +301,10 @@ void structure(DrawList& dl, const forms::Look& k, const View& v, int form, floa
                 for (int i = 0; i < 14; ++i) o[i] = kasa[i];
                 o[14] = kasa[0];
                 o[15] = kasa[1];
-                dl.polyline(lw, 8, o);
-                rect_poly(-0.98f, -0.64f, 0.98f, -0.52f, false, lw);
-                rect_poly(-0.9f, -0.86f, -0.78f, 1.0f, false, lw);
-                rect_poly(0.78f, -0.86f, 0.9f, 1.0f, false, lw);
+                dl.polyline(sw, 8, o);
+                rect_poly(-0.98f, -0.64f, 0.98f, -0.52f, false, sw);
+                rect_poly(-0.9f, -0.86f, -0.78f, 1.0f, false, sw);
+                rect_poly(0.78f, -0.86f, 0.9f, 1.0f, false, sw);
             }
             break;
         }
@@ -309,27 +364,35 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     Contour con;
     make_contour(form, con);
     const float vx = T.cx() + clampf(ft.pan, -1.0f, 1.0f) * 6.0f * u, vy = T.cy();
-    const float smax = minf((0.5f * T.h - 4.0f * u) / con.ey, (0.5f * T.w - 8.0f * u) / con.ex);
-    const float smin = 7.0f * u;
+    // Perspective corridor: gates stand one spacing apart in depth; a gate at camera distance z (in spacings)
+    // has half-height smax * kZ0 / z. g[1] is the nearest whole gate (kZ0 .. kZ0 + 1 away: 88 .. 100 % of the
+    // largest size), g[0] is the gate leaving past the camera (it sweeps out over the window edges and fades),
+    // g[2..] recede towards the vanishing point.
+    const float smax = minf((0.5f * T.h - 2.0f * u) / con.ey, (0.5f * T.w - 8.0f * u) / con.ex);
     const float frac = static_cast<float>(m.travel.t - std::floor(m.travel.t));
     const float rot = static_cast<float>(std::fmod(m.travel.t * 0.75, 6.283185307179586));
+    // a kick lurches the whole corridor forward by up to 0.7 of a spacing (visual only: the travel clock
+    // and the gate count are untouched) and decays with the kick
+    const float push = 0.7f * kick * kick;   // squared: settles in ~0.2 s (half the kick's time constant)
 
-    Gate g[kGates];
-    int near = -1;
-    for (int i = 0; i < kGates; ++i) {
+    Gate g[kGates + 1];
+    for (int i = 0; i <= kGates; ++i) {
         Gate& G = g[i];
-        G.u = (static_cast<float>(i) + frac) / kGates;
-        G.age = base - i;
-        G.s = smin * std::pow(smax / smin, G.u);
+        const float z = kZ0 + static_cast<float>(i) - frac - push;
+        G.age = base + i;   // invariant while the gate travels: i drops by one when base steps
+        G.s = smax * kZ0 / maxf(z, 0.5f);
+        if (i == 1) G.s = minf(G.s, smax);   // the nearest gate never leaves the window
+        G.q = minf(1.0f, G.s / smax);
         G.rot = form < 0 ? static_cast<float>(G.age % 17) * 0.38f + rot : 0.0f;
-        float a = 0.25f + 0.7f * std::pow(G.u, 0.8f);
-        if (G.u < 0.08f) a *= G.u / 0.08f;
-        if (G.u > 0.95f) a *= (1.0f - G.u) / 0.05f;
+        float a = i == 0 ? clamp01(z - (kZ0 - 1.0f)) : 0.1f + 0.9f * std::pow(G.q, 1.5f);
+        if (i == 0) a *= a;
+        if (i == kGates) a *= clamp01(kZ0 + static_cast<float>(kGates) - z);   // born out of the far dark
         G.a = clamp01(a);
+        // line weight falls with distance: 2.4 units on the nearest gate, a hairline far away
+        G.lw = maxf(hair, kit::snap(2.4f * u * std::pow(G.q, 1.6f), hair));
         G.on = G.a > 0.02f && G.s >= 3.0f * hair;
-        if (G.on && G.a > 0.3f) near = i;
     }
-    if (near >= 0) g[near].s = minf(smax, g[near].s * (1.0f + 0.05f * kick));
+    const int near = 1;
 
     static const int kBaseLadder[5] = {kSlotPrimary, kSlotSecondary, kSlotInkDim, kSlotPrimary, kSlotSecondary};
     auto stage_slot = [&](long age) {
@@ -355,41 +418,46 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     k.color(dl, kSlotInkDim, 0.55f);
     dl.arc(T.cx(), T.cy(), 42.0f * u, 0.0f, kTau, hair);
 
-    // ---- corridor struts: eight rails between consecutive gates, the nearest one out to the window edge
-    for (int i = 0; i < kGates; ++i) {
+    // ---- corridor rails: eight rails between consecutive gates, from the nearest gate out to the window
+    // edge, and from the farthest gate on to the vanishing point
+    for (int i = near; i <= kGates; ++i) {
         if (!g[i].on) continue;
         const View a = view(g[i]);
-        const bool last = i == kGates - 1 || !g[i + 1].on;
-        k.color(dl, stage_slot(g[i].age), 0.15f + 0.35f * g[i].a);
+        const bool last = i == kGates || !g[i + 1].on;
         for (int j = 0; j < kMarks; ++j) {
             float ux, uy, x0, y0, x1, y1;
             at(con, (static_cast<float>(j) + 0.5f) / kMarks, &ux, &uy);
             a.p(ux, uy, &x0, &y0);
-            if (!last) {
+            if (last) {   // fades into the dark
+                k.color(dl, stage_slot(g[i].age), 0.12f * g[i].a);
+                dl.line(x0, y0, vx, vy, hair);
+            } else {
                 view(g[i + 1]).p(ux, uy, &x1, &y1);
-            } else {   // out along the ray to the window boundary
-                const float dx = x0 - vx, dy = y0 - vy;
-                float t = 1e9f;
-                if (dx > 1e-3f) t = minf(t, (T.right() - vx) / dx);
-                if (dx < -1e-3f) t = minf(t, (T.x - vx) / dx);
-                if (dy > 1e-3f) t = minf(t, (T.bottom() - vy) / dy);
-                if (dy < -1e-3f) t = minf(t, (T.y - vy) / dy);
-                if (!(t < 1e8f) || t <= 1.0f) continue;
-                x1 = vx + dx * t;
-                y1 = vy + dy * t;
+                k.color(dl, stage_slot(g[i].age), 0.1f + 0.4f * g[i].a);
+                dl.line(x0, y0, x1, y1, hair);
             }
-            dl.line(x0, y0, x1, y1, hair);
+            if (i != near) continue;
+            const float dx = x0 - vx, dy = y0 - vy;   // out along the ray to the window boundary
+            float t = 1e9f;
+            if (dx > 1e-3f) t = minf(t, (T.right() - vx) / dx);
+            if (dx < -1e-3f) t = minf(t, (T.x - vx) / dx);
+            if (dy > 1e-3f) t = minf(t, (T.bottom() - vy) / dy);
+            if (dy < -1e-3f) t = minf(t, (T.y - vy) / dy);
+            if (!(t < 1e8f) || t <= 1.0f) continue;
+            k.color(dl, stage_slot(g[i].age), 0.5f);
+            dl.line(x0, y0, vx + dx * t, vy + dy * t, hair);
         }
     }
 
     // ---- gates far to near: structure, rim, trace, marks
-    for (int i = 0; i < kGates; ++i) {
+    for (int i = kGates; i >= near; --i) {
         const Gate& G = g[i];
         if (!G.on) continue;
         const View v = view(G);
         const bool is_near = i == near;
         const int slot = stage_slot(G.age);
-        if (acc) structure(dl, k, v, form, G.a, k.r2 * G.a, hair, u);
+        // the far gates are bare rims: the figure is read on the near ones, depth on the receding rims
+        if (acc && G.q > 0.45f) structure(dl, k, v, form, G.a, k.r2 * G.a, G.q, G.lw, hair, u);
         // rim
         {
             float rim[2 * (kMaxV + 1)];
@@ -399,39 +467,52 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
             const bool hot = is_near && kick > 0.08f;
             if (is_near && k.surge > 0.02f) dl.set_glow(0.55f * k.surge);
             k.color(dl, hot ? (k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk) : slot, hot ? 1.0f : G.a);
-            dl.polyline(hot ? kit::kick_width(kick, hair, u) : hair, con.n + 1, rim);
+            dl.polyline(hot ? G.lw + kit::snap(4.0f * u * kick, hair) : G.lw, con.n + 1, rim);
             dl.set_glow(0.0f);
         }
-        // trace: live on the nearest gate, the snapshot of (near - i) births ago behind it
+        // trace: live on the nearest gate, the snapshot of (i - near) births ago behind it
         const int8_t* snap = nullptr;
         if (!is_near) {
-            const int back = near - i;
+            const int back = i - near;
             if (back < 1 || back > m.snap_count - 1) continue;
             snap = m.snap[(m.snap_head - back + kSnaps * 4) % kSnaps];
         } else if (!live_ok) {
             continue;
         }
         if (G.s < 10.0f * u) continue;
-        const float far = 1.0f - G.u;
-        const float amp = 0.135f * (1.0f + 1.6f * far);
+        const float amp = is_near ? 0.2f : 0.135f * (1.0f + 1.6f * (1.0f - G.q));
+        const float r0 = is_near ? 0.86f : 0.9f;
         float tr[2 * (kScopePoints + 1)];
         for (int s = 0; s < kScopePoints; ++s) {
             float ux, uy;
             at(con, static_cast<float>(s) / kScopePoints, &ux, &uy);
             const int ch = (s / 32) & 1;
             const float smp = snap ? static_cast<float>(snap[s]) / 127.0f : clampf(f.scope->points[0][ch][s], -1.0f, 1.0f);
-            const float r = 0.9f - amp * smp * std::fabs(smp);
+            const float r = r0 - amp * smp * std::fabs(smp);
             v.p(con.cx0 + (ux - con.cx0) * r, con.cy0 + (uy - con.cy0) * r, &tr[2 * s], &tr[2 * s + 1]);
         }
         tr[2 * kScopePoints] = tr[0];
         tr[2 * kScopePoints + 1] = tr[1];
         if (is_near && k.surge > 0.02f) dl.set_glow(0.45f * k.surge);
-        k.color(dl, is_near ? (acc ? k.acc(kAccent3) : kSlotInk) : slot, is_near ? 0.95f : 0.85f * G.a);
-        dl.polyline(hair, kScopePoints + 1, tr);
+        k.color(dl, is_near ? (acc ? k.acc(kAccent3) : kSlotInk) : slot, is_near ? 1.0f : 0.85f * G.a);
+        dl.polyline(is_near ? maxf(hair, kit::snap(1.5f * u, hair)) : hair, kScopePoints + 1, tr);
         dl.set_glow(0.0f);
     }
+    // the leaving gate: its rim sweeps out over the window edge (clipped to the screen) and fades
+    if (g[0].on) {
+        const View v = view(g[0]);
+        k.color(dl, stage_slot(g[0].age), g[0].a);
+        float x0, y0, x1, y1;
+        v.p(con.xy[0], con.xy[1], &x0, &y0);
+        for (int j = 1; j <= con.n; ++j) {
+            v.p(con.xy[2 * (j % con.n)], con.xy[2 * (j % con.n) + 1], &x1, &y1);
+            clipped_line(dl, T, x0, y0, x1, y1, g[0].lw);
+            x0 = x1;
+            y0 = y1;
+        }
+    }
     // band marks on the two nearest gates (cross arm = band value)
-    for (int i = near; i >= 0 && i >= near - 1; --i) {
+    for (int i = near; i <= near + 1; ++i) {
         if (!g[i].on || !f.bands) continue;
         const View v = view(g[i]);
         for (int pass = 0; pass < 2; ++pass) {
@@ -442,9 +523,10 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
                 float ux, uy, x, y;
                 at(con, (static_cast<float>(j) + 0.5f) / kMarks, &ux, &uy);
                 v.p(ux, uy, &x, &y);
-                const float arm = (2.0f + 8.0f * bv) * u;
-                dl.line(x - arm, y, x + arm, y, hair);
-                dl.line(x, y - arm, x, y + arm, hair);
+                const float arm = (2.0f + 8.0f * bv) * u * (i == near ? 1.0f : 0.8f);
+                const float aw = i == near ? maxf(hair, kit::snap(1.0f * u, hair)) : hair;
+                dl.line(x - arm, y, x + arm, y, aw);
+                dl.line(x, y - arm, x, y + arm, aw);
             }
         }
     }
@@ -452,12 +534,19 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     dl.rect_stroke(T.x, T.y, T.w, T.h, hair);
     for (int cn : {shapes::kTL, shapes::kTR, shapes::kBR, shapes::kBL}) forms::corner(dl, k, T, cn, 14.0f * u);
     {
-        const int ms = acc ? k.acc(kAccent) : kSlotHud;
-        k.color(dl, ms, 1.0f);
-        pixel_font::draw(dl, T.x + 20.0f * u, T.y + 6.0f * u, px, "THRESHOLD // 6-GATE", kAlignLeft, 1.0f, f.text_sink);
+        const char* title = "THRESHOLD // 24-GATE";
         Line sl;
         sl.t.append("ECHO ");
         sl.t.append_uint(static_cast<unsigned>(m.snap_count > 0 ? m.snap_count - 1 : 0), 1);
+        // the readouts sit on the screen colour so the largest gates pass behind them
+        const float bh = 7.0f * px + 4.0f * u, by = T.y + 6.0f * u - 2.0f * u;
+        const float tw = pixel_font::width(title, px), ew = pixel_font::width(sl.str(), px);
+        k.color(dl, kSlotScreen, 0.85f);
+        dl.rect(T.x + 18.0f * u, by, tw + 4.0f * u, bh);
+        dl.rect(T.right() - 22.0f * u - ew, by, ew + 4.0f * u, bh);
+        const int ms = acc ? k.acc(kAccent) : kSlotHud;
+        k.color(dl, ms, 1.0f);
+        pixel_font::draw(dl, T.x + 20.0f * u, T.y + 6.0f * u, px, title, kAlignLeft, 1.0f, f.text_sink);
         k.color(dl, kSlotHudDim, 1.0f);
         pixel_font::draw(dl, T.right() - 20.0f * u, T.y + 6.0f * u, px, sl.str(), kAlignRight, 1.0f, f.text_sink);
     }

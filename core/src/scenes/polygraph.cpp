@@ -10,7 +10,9 @@
 // frequency.
 // Phase 2c: paper speed is an elastic clock (base x (1 + 0.35 low_hold + 0.6 low_hit), no phase jumps),
 // bar lines with bar numbers are ruled on the paper on each locked downbeat, pause freezes the paper,
-// seek clears what was written (the paper clock keeps running).
+// seek clears what was written (the paper clock keeps running). A kick (kit::Kick) jars the carriage: the chart
+// jolts 2.5 units (values stay on their baselines), all pivots recoil and every arm swings together, a strike bar slams across the lanes at the writing line and
+// a beat tick is stamped into the EVENT channel; the hot rule and its tick ride away with the paper.
 // States: DORMANT a narrow grey strip, neutral stamps; AWAKE accent seeps into the major ruling and
 // the stamps; MANIFEST the strip opens, stamps carry the archetype cap glyph as a seal and the
 // emblem shows as a faint watermark; POSSESSED the chart runs at double speed, pens write in the
@@ -218,10 +220,15 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     const float open = 0.48f + 0.10f * k.r1 + 0.16f * k.r2 + 0.12f * k.surge;
     const float ph = B.h * open;
     const float pen_x = B.x + 0.80f * B.w;
-    const float pivot_x = B.x + 0.905f * B.w;
+    // a kick jars the carriage: the pivots recoil 14 units and settle, so every arm swings at once (the pen
+    // tips stay on their data); arms thicken and the counterweights throw out
+    const float pivot_x = B.x + 0.905f * B.w + 14.0f * u * kit::shock(s.kk) * (fr.reduced_motion ? 0.4f : 1.0f);
     const float x_left = B.x + 0.04f * B.w;
     const float x0 = pen_x - (pen_x - x_left) * enter;
-    const Rect P{x0, B.y + 0.47f * B.h - 0.5f * ph, B.right() - 0.02f * B.w - x0, ph};
+    // a kick jolts the whole chart (paper, ruling, traces, stamps and pen tips together, so every value
+    // stays on its own baseline) 2.5 units and back
+    const float jolt = 2.5f * u * kit::shock(s.kk) * (fr.reduced_motion ? 0.4f : 1.0f);
+    const Rect P{x0, B.y + 0.47f * B.h - 0.5f * ph + jolt, B.right() - 0.02f * B.w - x0, ph};
     const Rect paper{P.x, P.y, pen_x + 0.03f * B.w - P.x, P.h};
     // the EVENT channel runs along the top of the strip, the four pen lanes below it
     const Rect L{P.x, P.y + band_h, P.w, P.h - band_h};
@@ -308,11 +315,24 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
             const float w = maxf(hair, kit::snap((3.0f - 2.0f * minf(1.0f, 4.0f * t)) * u, hair));
             k.color(dl, kslot, 0.75f - 0.45f * t);
             dl.rect(kit::snap(x - 0.5f * w, hair), L.y, w, L.h);
+            const float tk = 6.0f * u;   // the stamped beat tick rides away with its rule
+            const float tri[6] = {x - 0.5f * tk, P.y + 1.0f * u, x + 0.5f * tk, P.y + 1.0f * u, x,
+                                  minf(L.y - 1.0f * u, P.y + 1.0f * u + tk)};
+            dl.polygon(3, tri);
         }
         if (s.kick > 0.05f) {
-            const float bw = 30.0f * u * s.kick;
+            const float bw = 48.0f * u * s.kick;
             k.color(dl, kslot, 0.22f * s.kick);
             dl.rect(pen_x - bw, L.y, bw, L.h);
+            // the strike: a solid bar slams across all lanes at the writing line and a beat tick is
+            // stamped into the EVENT channel above it (both shrink back with the kick)
+            const float sw = kit::snap(6.0f * u * s.kick, hair);
+            k.color(dl, kslot, 0.9f);
+            if (sw >= hair) dl.rect(kit::snap(pen_x - 0.5f * sw, hair), L.y, sw, L.h);
+            const float tk = (6.0f + 8.0f * s.kick) * u;
+            const float tri[6] = {pen_x - 0.5f * tk, P.y + 1.0f * u, pen_x + 0.5f * tk, P.y + 1.0f * u, pen_x,
+                                  minf(L.y - 1.0f * u, P.y + 1.0f * u + tk)};
+            dl.polygon(3, tri);
         }
     }
 
@@ -456,7 +476,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         dl.line(pivot_x, py, pen_x, ty, maxf(hair, kit::snap((1.0f + 2.0f * minf(1.0f, s.kick)) * u, hair)));
         const float dx = pivot_x - pen_x, dy = py - ty;
         const float len = maxf(std::sqrt(dx * dx + dy * dy), 1.0f);
-        const float cw = 14.0f * u;
+        const float cw = (14.0f + 10.0f * minf(1.0f, s.kick)) * u;
         dl.line(pivot_x, py, pivot_x + dx / len * cw, py + dy / len * cw, maxf(hair, 3.0f * u));
         // stylus
         const float sz = (3.0f + 3.0f * minf(1.0f, s.kick)) * u;

@@ -4,7 +4,8 @@
 // distance from the centre (distance = value * radius, data never lies); rms -> sweep speed;
 // beat -> a contact ping ringing out from the strongest return.
 // Phase 2c: with the tempo locked the sweep makes one revolution per bar (phase-pulled onto the bar, no
-// jumps), the ping also fires on each low_hit rise, the rim steps 1 -> 3 px on the hit; pause freezes the
+// jumps), the ping also fires on each low_hit rise; a kick (kit::Kick) pulses the range rings and the rim
+// outward, thickens them, sends a shock ring out and flares the sweep wedge (~0.15 s decay); pause freezes the
 // sweep and the phosphor, seek clears the phosphor and pings and keeps the bearing.
 // States: DORMANT a small clinical scope in the data colour; AWAKE accent seeps into the bearing
 // ring; MANIFEST the disc opens, strong returns show the archetype cap glyph, the archetype corner
@@ -181,12 +182,20 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         dl.polygon(72, xy);
     }
     k.color(dl, kSlotGrid, 1.0f);
-    for (int i = 1; i <= 3; ++i) dl.arc(cx, cy, R * 0.25f * static_cast<float>(i), 0.0f, kTau, hair);
     dl.line(cx - R, cy, cx + R, cy, hair);
     dl.line(cx, cy - R, cx, cy + R, hair);
-    // rim slams 1 -> 4 px on a kick; a shock ring runs from the centre out to the rim as the kick decays
-    k.color(dl, kick > 0.08f && k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInkDim, kick > 0.08f ? 1.0f : 0.8f);
-    dl.arc(cx, cy, R, 0.0f, kTau, maxf(lw, kick > 0.08f ? kit::snap((1.0f + 3.0f * kick) * u, hair) : lw));
+    // a kick is one geometric event on the whole disc: the range rings pulse outward (up to +12 %) and
+    // thicken, the rim punches out 6 % and slams 1 -> 4 px, a shock ring runs from the centre to the rim
+    // and the sweep wedge flares (below); the blips keep their distance = value * R
+    const bool kicked = kick > 0.08f;
+    const int hot = k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk;
+    for (int i = 1; i <= 3; ++i) {
+        const float rr = R * 0.25f * static_cast<float>(i) * (1.0f + 0.12f * kick);
+        if (kicked) k.color(dl, hot, 0.35f + 0.5f * kick);
+        dl.arc(cx, cy, rr, 0.0f, kTau, kicked ? maxf(hair, kit::snap(2.5f * u * kick, hair)) : hair);
+    }
+    k.color(dl, kicked ? hot : kSlotInkDim, kicked ? 1.0f : 0.8f);
+    dl.arc(cx, cy, R * (1.0f + 0.06f * kick), 0.0f, kTau, maxf(lw, kicked ? kit::snap((1.0f + 3.0f * kick) * u, hair) : lw));
     if (kick > 0.04f) {
         const float t = 1.0f - kick / maxf(s.kk.amp * kred, 1e-3f);
         k.color(dl, k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk, 0.8f * kick);
@@ -269,21 +278,22 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     // ---- sweep: leading beam plus a fading wedge of phosphor behind it
     {
         const int slices = 10;
-        const float span = 0.55f;   // radians of trailing wedge
+        // a kick flares the wedge: 0.55 -> 1.6 rad wide, up to 2.5x as bright, and thickens the beam
+        const float span = 0.55f + 1.05f * kick;   // radians of trailing wedge
         for (int i = 0; i < slices; ++i) {
             const float a0 = s.sweep - span * static_cast<float>(i) / slices;
             const float a1 = s.sweep - span * static_cast<float>(i + 1) / slices;
             float tri[6] = {cx, cy, 0, 0, 0, 0};
             polar(cx, cy, a0, R, &tri[2], &tri[3]);
             polar(cx, cy, a1, R, &tri[4], &tri[5]);
-            k.color(dl, ph_slot, 0.16f * (1.0f - static_cast<float>(i) / slices) * (0.5f + 0.5f * enter));
+            k.color(dl, ph_slot, 0.16f * (1.0f + 1.5f * kick) * (1.0f - static_cast<float>(i) / slices) * (0.5f + 0.5f * enter));
             dl.polygon(3, tri);
         }
         float x, y;
         polar(cx, cy, s.sweep, R, &x, &y);
         dl.set_glow(glow);
         k.color(dl, ph_slot, 0.95f);
-        dl.line(cx, cy, x, y, lw);
+        dl.line(cx, cy, x, y, maxf(lw, kit::snap((1.0f + 2.0f * kick) * u, hair)));
         dl.set_glow(0.0f);
     }
 
