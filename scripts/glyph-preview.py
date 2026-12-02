@@ -3,7 +3,7 @@
 
 For every archetype found it writes <out>/glyphs_CNN.png: emblem (strokes + dot matrix), cap and
 corner at three sizes (small / medium / large), on the LAB screen colour in the archetype accent.
-Usage: python scripts/glyph-preview.py [out_dir] [C02 C03 ...]
+Usage: python scripts/glyph-preview.py [out_dir] [C02 C03 ...] [--sizes=12,20,32] [--zoom=4] [--suffix=_x]
 Needs Pillow. The renderer mirrors the in-engine one closely enough to judge shape, not pixels.
 """
 import os
@@ -98,12 +98,13 @@ def panel(kind, g, size, color, color2):
     return img.resize((size, size), Image.LANCZOS)
 
 
-def sheet(code, glyphs, outdir):
+def sheet(code, glyphs, outdir, sizes=SIZES, zoom=1, suffix=''):
     acc = ACCENT[code]
     pad, label_h = 12, 16
     cols = [('emblem', 'Emblem'), ('matrix', 'Emblem matrix'), ('cap', 'Cap'), ('corner', 'Corner')]
-    widths = [max(SIZES)] * len(cols)
-    total_h = sum(SIZES) + pad * (len(SIZES) + 1) + label_h
+    shown = [sz * zoom for sz in sizes]
+    widths = [max(max(shown), 96)] * len(cols)
+    total_h = sum(shown) + pad * (len(shown) + 1) + label_h
     total_w = sum(widths) + pad * (len(cols) + 1)
     img = Image.new('RGB', (total_w, total_h), (5, 6, 8))
     d = ImageDraw.Draw(img)
@@ -115,7 +116,7 @@ def sheet(code, glyphs, outdir):
     for ci, (key, title) in enumerate(cols):
         d.text((x, 2), '%s %s' % (code, title), fill=DIM, font=font)
         y = label_h + pad
-        for sz in SIZES:
+        for sz in sizes:
             if key in ('emblem', 'matrix'):
                 g = glyphs['k%sEmblem' % code]
             elif key == 'cap':
@@ -124,25 +125,34 @@ def sheet(code, glyphs, outdir):
                 g = glyphs['k%sCorner' % code]
             col = acc[0]
             tile = panel('matrix' if key == 'matrix' else 'strokes', g, sz, col, acc[1])
-            d.rectangle([x - 1, y - 1, x + sz, y + sz], outline=GRID)
+            if zoom > 1:   # true-size render, enlarged with hard pixels so small sizes can be judged
+                tile = tile.resize((sz * zoom, sz * zoom), Image.NEAREST)
+            szz = sz * zoom
+            d.rectangle([x - 1, y - 1, x + szz, y + szz], outline=GRID)
             img.paste(tile, (x, y))
-            y += sz + pad
+            y += szz + pad
         x += widths[ci] + pad
     os.makedirs(outdir, exist_ok=True)
-    path = os.path.join(outdir, 'glyphs_%s.png' % code)
+    path = os.path.join(outdir, 'glyphs_%s%s.png' % (code, suffix))
     img.save(path)
     return path
 
 
 def main():
-    outdir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get('KIROCREW_SCRATCH', '.'), 'p2e')
-    codes = [a.upper() for a in sys.argv[2:]] or ['C01', 'C02', 'C03', 'C04']
+    # Options: --sizes=12,20,32 (tile sizes in px), --zoom=4 (enlarge each true-size tile with hard
+    # pixels), --suffix=_after (appended to the file name).
+    opts = {a[2:].split('=', 1)[0]: a.split('=', 1)[1] for a in sys.argv[1:] if a.startswith('--') and '=' in a}
+    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    outdir = args[0] if args else os.path.join(os.environ.get('KIROCREW_SCRATCH', '.'), 'p2e')
+    codes = [a.upper() for a in args[1:]] or ['C01', 'C02', 'C03', 'C04']
+    sizes = tuple(int(v) for v in opts['sizes'].split(',')) if 'sizes' in opts else SIZES
+    zoom = int(opts.get('zoom', '1'))
     for code in codes:
         g = parse(code)
         if not g:
             print('skip', code, '(no glyph file)')
             continue
-        print(sheet(code, g, outdir))
+        print(sheet(code, g, outdir, sizes, zoom, opts.get('suffix', '')))
 
 
 if __name__ == '__main__':

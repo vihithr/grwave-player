@@ -23,6 +23,34 @@ struct Features {
     float pan;            // -1..1 balance (-1 = all left)
     float loud_rel;       // 0..1 loudness relative to the track's own running average (0.5 = average)
     float quiet_s;        // seconds the signal has been near silence (0 while playing loudly)
+
+    // ---- Phase 2c additions (lead contract, P-B fills them; see phase2c design + prior-study §3) ----
+    // Envelope bus. Attack/release in ms, integrated with dt. 0..1.
+    float low_floor;      // low-band baseline, 180 ms up / 1.1 s down
+    float low_hold;       // low sustain, 45 / 750 ms
+    float low_hit;        // low rise over low_floor, 22 / 240 ms (geometry kicks)
+    float mid_hold;       // mid sustain, ~60 / 600 ms
+    float mid_hit;        // mid attack, 18 / 180 ms
+    float high_spark;     // high transient, 15 / 140 ms
+    // Per-channel (left/right independent).
+    float env_l, env_r;   // channel meter envelope, 25 / 260 ms (wings)
+    float hit_l, hit_r;   // channel onset on top of env, 12 / 210 ms
+    float env_peak_l, env_peak_r; // peak tick: hold 0.8 s then fall 0.55 /s
+    bool  clip_l, clip_r; // latched 1 s after a sample >= 0.999
+    float xy_gain;        // auto gain for X/Y traces, 120 ms up / 1.6 s down
+    // Tempo. bpm = 0 and conf < 0.5 until locked; beat_phase 0..1 within the beat.
+    float bpm;
+    float bpm_conf;       // 0..1
+    float beat_phase;
+    int   beat_in_bar;    // 0..3 (4/4 assumed)
+    int   bar;            // bars since track start / lock, 0 before lock
+    bool  downbeat;       // true on the frame beat_in_bar wraps to 0
+    float phrase_lift;    // 0..1, smoothed 4-8 s loudness slope (0.5 = flat)
+    float tail;           // 0..1, time since last low_hit normalised over ~1.5 s
+    float lu_short;       // short-term loudness ~3 s, in LU-like dB (approximation), e.g. -14
+    // Transport facts the core derived this frame.
+    bool  playing;        // host state == playing
+    bool  jumped;         // true on the frame a seek / discontinuity cleared histories
 };
 
 void features_reset(Features& f);

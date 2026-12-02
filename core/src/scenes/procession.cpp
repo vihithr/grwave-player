@@ -468,7 +468,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     }
 
     // ---- readouts
-    const float px = snap(1.5f * u, hair);
+    const float px = c.px > 0.0f ? c.px : snap(1.5f * u, hair);
     const float ry = B.bottom() - 7.0f * px - 6.0f * u;
     Line l;
     l.t.append("MARCHERS ");

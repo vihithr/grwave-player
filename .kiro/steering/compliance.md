@@ -8,8 +8,9 @@ These rules override any other guidance. If a task would break one, stop and fla
 
 ## Kiroween 2026 rules
 
-- **Newly built in window.** All project code is written between 2026-10-30 and 2026-12-04.
-  Do not copy code from any earlier project, including the author's own.
+- **Newly built in window.** The project is started and substantially built between
+  2026-10-30 and 2026-12-04. Pre-existing code may be incorporated only when it is disclosed
+  (see "Reuse of the owner's prior work").
 - **Public repo, open-source license.** MIT `LICENSE` stays at the repo root.
 - **`.kiro/` is committed.** Never add `.kiro`, `.kiro/`, `.kiro/**` or any pattern that
   matches it to `.gitignore`, `.git/info/exclude`, or tooling ignore files that affect git.
@@ -18,15 +19,24 @@ These rules override any other guidance. If a task would break one, stop and fla
 - **No unlicensed third-party content.** No copyrighted music, samples, fonts, images,
   logos or trademarks. Demo audio is synthesized in code or self-made / CC0 with source noted.
 
-## Clean-room rule
+## Reuse of the owner's prior work (decided by the owner, 2026-12-02)
 
-- GRʷAVE Player is an independent clean-room rebuild. A prior personal project only inspired
-  the high-level architecture idea (portable C++ analysis core + abstract draw commands + WASM).
-- Do not reuse its code, file formats, archive unpacking, Win32-specific coupling,
-  single-file renderer design, names, game assets, audio or visual assets.
+The owner's earlier personal player project (MIT, own code) is a technical asset of this project.
+
+- **Allowed:** reading its full source, studying its layouts, component structure and rendering
+  algorithms, and reusing or adapting the owner's own verified modules (DSP, envelopes, layout
+  geometry ideas, drawing algorithms). Every reused or adapted file carries a header line
+  `Adapted from the author's prior MIT project (see README Provenance).`, and README
+  `Provenance` lists what was reused.
+- **Not allowed:** anything tied to the game the old project paid homage to: the game's name,
+  its glyph/font atlases and UI bitmaps, its audio, `.pak` formats and unpacking, and the
+  `ORIGINAL` screen recreation (its measured geometry and look are the game's design, even
+  though the code is the owner's). All other layouts of the old project are the owner's own
+  designs and may be inherited. Third-party files keep their own license and notice.
+- New work (costumes, activation, contest, scenes, web host) is written in the window.
 - The prior project's name and link may appear **only** in the `Provenance` section of
   `README.md`. Nowhere else: not in code, comments, assets, UI strings or commit messages.
-  `scripts/check-baseline.mjs` enforces this.
+  Scrub it from any reused file. `scripts/check-baseline.mjs` enforces this.
 
 ## Asset ledger
 

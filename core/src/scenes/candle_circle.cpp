@@ -528,7 +528,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         wax += 1.0f - (1.0f - kWaxStub) * clamp01(m.melt[b]);
     }
     wax /= static_cast<float>(kN);
-    const float tp = maxf(k.hair, std::floor(clampf(1.25f * g.S, 1.0f, 4.0f) / k.hair + 0.5f) * k.hair);
+    const float tp = c.px > 0.0f ? c.px : maxf(k.hair, std::floor(clampf(1.25f * g.S, 1.0f, 4.0f) / k.hair + 0.5f) * k.hair);
     const float ty = body.bottom() - 9.0f * tp;
     Line l;
     l.t.append("FLAMES ");

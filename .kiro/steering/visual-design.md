@@ -17,6 +17,21 @@ The concept maps the contest name onto three mechanisms:
 | **Party** (gathering) | 4 cultural archetypes, each a complete symbol language | archetype data |
 | **Contest** (taking turns) | archetypes rotate on the same chassis | Contest Mode timer / user |
 
+## Reuse of prior work (owner decision 2026-12-02)
+
+Code reuse of the owner's own prior MIT project is now allowed with disclosure; see
+`compliance.md`. The "do not read its source / do not clone it" lines elsewhere in this file and
+in Phase 2b briefs are superseded. The ban on rebuilding its compositions one-to-one stays:
+inherit what works, redesign what does not.
+
+## 0a. Player first (overrides §0 where they conflict)
+
+GRʷAVE is a music player wearing a costume, not a show wearing a player shell.
+Track list, now playing, track number, play time, track overview, spectrum and L/R channel wings
+stay on the face in every scene and state. Scenes live inside a central stage window.
+Every moving part answers a measured feature of the music (beat, bar, phrase lift, decay,
+left/right envelope) with real attack/release timing. Details: `.kiro/specs/phase2c-player-first/design.md`.
+
 ## 0. The stage: one canvas, one show
 
 GRʷAVE is not a web page with a visualizer in it. The canvas **is** the instrument and the

@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "context.h"
+#include "layouts/stage.h"
 #include "show/director.h"
 #include "test.h"
 #include "test_util.h"
@@ -391,4 +392,71 @@ GW_TEST(activation_relative_terms_orchestral_and_brickwalled) {
         }
         GW_CHECK_MSG(high < n / 2, "flat master in MANIFEST+ %d of %d frames", high, n);
     }
+}
+
+// S-A2: the body never sits under the header / footer strips, HUD type is >= 2 device px at 1280 x 720,
+// and SIGNAL LOST names the track that ended even after the host sent the next track's info.
+GW_TEST(stage_safe_area_hud_type_and_signal_lost_track) {
+    using namespace grwave;
+    struct Vp { float w, h, dpr; };
+    const Vp vps[] = {{1280.0f, 720.0f, 1.0f}, {1196.0f, 673.0f, 1.0f}, {1920.0f, 1080.0f, 1.0f}, {390.0f, 844.0f, 3.0f},
+                      {1280.0f, 720.0f, 1.5f}};
+    for (const Vp& vp : vps) {
+        const stage::Geo g = stage::fit(Rect{0.0f, 0.0f, vp.w, vp.h}, vp.dpr);
+        GW_CHECK(g.valid);
+        if (vp.w >= 1196.0f) GW_CHECK_MSG(g.px * g.dpr >= 2.0f - 1e-4f, "%.0fx%.0f font px %f", vp.w, vp.h, g.px * g.dpr);
+        const float dev = g.px * g.dpr;
+        GW_CHECK_MSG(std::fabs(dev - std::floor(dev + 0.5f)) < 1e-4f, "font px not on the device grid %f", dev);
+        for (int oi = 0; oi <= 4; ++oi) {
+            for (int bi = 0; bi <= 20; ++bi) {
+                const float open = 0.25f * static_cast<float>(oi), bleed = 0.05f * static_cast<float>(bi);
+                const Rect b = stage::body(g, open, bleed);
+                const float top = g.st.y + stage::header_h(bleed) * g.u;
+                const float bot = g.st.bottom() - stage::footer_h(bleed) * g.u;
+                GW_CHECK_MSG(b.y >= top - 1e-3f && b.bottom() <= bot + 1e-3f, "%.0fx%.0f open %.2f bleed %.2f body %f..%f strips %f..%f",
+                             vp.w, vp.h, open, bleed, b.y, b.bottom(), top, bot);
+            }
+        }
+    }
+
+    grwave_ctx* ctx = grwave_create(48000, kN);
+    static char sink_buf[8192];
+    TextBuf sink{sink_buf, 8191, 0};
+    ctx->text_sink = &sink;
+    auto has = [&](const char* s) {
+        sink_buf[sink.len] = '\0';
+        return std::strstr(sink_buf, s) != nullptr;
+    };
+    auto strings_have = [&](const char* s) {
+        const char* d = grwave_strings_data(ctx);
+        const int n = grwave_strings_length(ctx), m = static_cast<int>(std::strlen(s));
+        for (int i = 0; i + m <= n; ++i)
+            if (std::memcmp(d + i, s, m) == 0) return true;
+        return false;
+    };
+    grwave_set_viewport(ctx, 1280.0f, 720.0f, 1.0f);
+    for (int i = 0; i < 300; ++i) {
+        grwave_set_track_info(ctx, "Ended Track", 199.0f + static_cast<float>(i) / 300.0f, 200.0f);
+        fill(ctx, [&](int n) { return sine(220.0, n, 0.4); }, [&](int n) { return sine(220.0, n, 0.4); });
+        grwave_frame(ctx, 1.0f / 60.0f, 1);
+    }
+    grwave_reset(ctx);                                     // natural end
+    grwave_set_track_info(ctx, "Next Track", 0.0f, 0.0f);  // the host loads the next one at once
+    grwave_reset(ctx);                                     // playIndex resets again
+    sink.len = 0;
+    grwave_frame(ctx, 1.0f / 60.0f, 0);
+    GW_CHECK(grwave_show_state(ctx)[5] == static_cast<float>(kPhaseLost));
+    GW_CHECK(has("SIGNAL LOST"));
+    GW_CHECK(has("03:20 / 03:20"));
+    GW_CHECK(strings_have("Ended Track") && !strings_have("Next Track"));
+    // the next track plays: after the re-lock the HUD carries its own title and time
+    grwave_set_track_info(ctx, "Next Track", 0.5f, 90.0f);
+    for (int i = 0; i < 60 * 4; ++i) grwave_frame(ctx, 1.0f / 60.0f, 1);
+    sink.len = 0;
+    grwave_frame(ctx, 1.0f / 60.0f, 1);
+    GW_CHECK(grwave_show_state(ctx)[5] == static_cast<float>(kPhaseLive));
+    GW_CHECK(strings_have("Next Track") && !strings_have("Ended Track"));
+    GW_CHECK(has("00:00 / 01:30"));
+    ctx->text_sink = nullptr;
+    grwave_destroy(ctx);
 }

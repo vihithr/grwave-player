@@ -81,7 +81,9 @@ void build_stage(grwave_ctx* ctx, const Frame& f, float dt) {
     dl.set_glow_scale(0.15f * cur.r1 + 0.35f * cur.r2 + 0.5f * cur.surge);
 
     if (!stage::replaces_scene(sh) && scene.build) {
-        SceneCtx sc{body, g.u, dt, cur, sh.cut_t, ctx->scene_mem(), body};
+        // Scene state advances once per frame: when the stage builds the scene twice (wipe or
+        // crossfade), only one build gets dt, the other gets 0.
+        SceneCtx sc{body, g.u, dt, cur, sh.cut_t, ctx->scene_mem(), body, g.px};
         const bool wiping = stg.transition_t < 1.0f && stg.prev != stg.archetype;
         const float t = clamp01(stg.transition_t);
         if (wiping && f.reduced_motion) {   // crossfade, no motion
@@ -101,6 +103,7 @@ void build_stage(grwave_ctx* ctx, const Frame& f, float dt) {
             so.look = old;
             so.clip = Rect{body.x, body.y, body.w, scan_y - body.y};
             sc.clip = Rect{body.x, scan_y, body.w, body.bottom() - scan_y};
+            if (sc.clip.h <= 0.5f) so.dt = dt;   // only the old half is built this frame
             if (so.clip.h > 0.5f) {
                 dl.clip_rect(so.clip.x, so.clip.y, so.clip.w, so.clip.h);
                 scene.build(dl, f, so);
@@ -215,7 +218,13 @@ void grwave_reset(grwave_ctx* ctx) {
     ctx->activation.reset();
     ctx->contest.reset();
     ctx->features.reset(ctx->feat);
+    const bool was_lost = ctx->show.out().phase == kPhaseLost;
     ctx->show.reset_track(ctx->show.is_natural_end(ctx->position_s, ctx->duration_s), ctx->duration_s);
+    if (!was_lost && ctx->show.out().phase == kPhaseLost) {   // the outro names the track that ended
+        for (int i = 0; i <= ctx->title_len; ++i) ctx->lost_title[i] = ctx->title[i];
+        ctx->lost_title_len = ctx->title_len;
+        ctx->lost_duration_s = ctx->duration_s;
+    }
     ctx->reset_scene();
     ctx->publish_outputs();
 }
@@ -276,6 +285,11 @@ void grwave_frame(grwave_ctx* ctx, float dt, int state) {
     f.title_len = ctx->title_len;
     f.position_s = ctx->position_s;
     f.duration_s = ctx->duration_s;
+    if (ctx->show.out().phase == kPhaseLost) {   // SIGNAL LOST: the ended track at its end, not the next one
+        f.title = ctx->lost_title;
+        f.title_len = ctx->lost_title_len;
+        f.position_s = f.duration_s = ctx->lost_duration_s;
+    }
     f.dpr = ctx->dpr;
     f.act = &ctx->activation.out();
     f.stage = &ctx->contest.out();

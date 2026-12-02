@@ -26,6 +26,9 @@ struct SceneCtx {
     // S-A addition: the clip the stage set before build() (body, or the part of it a slice wipe
     // shows). A scene that calls dl.clip_reset() must re-apply dl.clip_rect(clip) afterwards.
     Rect clip;
+    // S-A2 addition: pixel-font size for the scene's own readouts, in CSS px on the device-pixel grid.
+    // Same size as the HUD strips (>= 2 device px per font pixel at 1280 x 720). 0 = not set by the host.
+    float px;
 };
 
 struct Scene {

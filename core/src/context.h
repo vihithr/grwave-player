@@ -80,4 +80,9 @@ struct grwave_ctx {
     float position_s = 0.0f;
     float duration_s = 0.0f;
     float time_s = 0.0f;
+
+    // Track that just ended, kept for the SIGNAL LOST outro (the host already sends the next track's info).
+    char lost_title[grwave::kTitleCapacity] = {};
+    int lost_title_len = 0;
+    float lost_duration_s = 0.0f;
 };

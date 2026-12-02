@@ -206,7 +206,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     const Rect b = c.body;
     const float u = c.u > 0.0f ? c.u : 1.0f;
     const float hair = c.look.hair > 0.0f ? c.look.hair : 1.0f;
-    float px = std::floor(1.0f * u / hair + 0.5f) * hair;
+    float px = c.px > 0.0f ? c.px : std::floor(1.0f * u / hair + 0.5f) * hair;
     if (px < hair) px = hair;
     const Ctx x{dl, f, c, u, hair, px};
     if (!(b.w > 60.0f * u && b.h > 40.0f * u) || !f.bands) return;

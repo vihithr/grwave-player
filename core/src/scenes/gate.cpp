@@ -625,7 +625,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     dl.line(g.X(-half - 4.0f), hz, g.X(half + 4.0f), hz, k.hair);
 
     // ---- readouts
-    const float tp = maxf(k.hair, std::floor(clampf(1.25f * g.S, 1.0f, 4.0f) / k.hair + 0.5f) * k.hair);
+    const float tp = c.px > 0.0f ? c.px : maxf(k.hair, std::floor(clampf(1.25f * g.S, 1.0f, 4.0f) / k.hair + 0.5f) * k.hair);
     const float ty = body.bottom() - 9.0f * tp;
     Line l;
     l.t.append("APERTURE ");

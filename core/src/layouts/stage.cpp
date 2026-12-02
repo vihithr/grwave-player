@@ -57,27 +57,40 @@ Geo fit(Rect vp, float dpr) {
     g.u = minf(vp.w / kW, vp.h / kH);
     const float w = kW * g.u, h = kH * g.u;
     g.st = Rect{g.snap(vp.x + 0.5f * (vp.w - w)), g.snap(vp.y + 0.5f * (vp.h - h)), w, h};
-    g.px = device_px(1.2f, g.u, g.dpr);
-    g.px_mark = device_px(2.0f, g.u, g.dpr);
-    g.px_big = device_px(2.6f, g.u, g.dpr);
+    // HUD type: 1.7 units rounds to 2 device px per font pixel from about u = 0.9 (a 1280 x 720
+    // window letterboxes the stage at u ~ 1.25), 3 px at 1920 x 1080.
+    g.px = device_px(1.7f, g.u, g.dpr);
+    g.px_mark = device_px(2.8f, g.u, g.dpr);
+    g.px_big = device_px(3.4f, g.u, g.dpr);
     g.valid = true;
     return g;
 }
 
-float header_h(float bleed) { return lerpf(30.0f, 22.0f, unit(bleed)); }
-float footer_h(float bleed) { return lerpf(28.0f, 22.0f, unit(bleed)); }
+float header_h(float bleed) { return lerpf(32.0f, 25.0f, unit(bleed)); }
+float footer_h(float bleed) { return lerpf(30.0f, 25.0f, unit(bleed)); }
 
 Rect body(const Geo& g, float open, float bleed) {
+    // Safe area: the body never reaches under the strips at this bleed (the HUD draws them at
+    // header_h(bleed) / footer_h(bleed)), so scene readouts at the body edge stay visible.
+    const float top_min = header_h(bleed) + 2.0f;
+    const float bottom_max = kH - footer_h(bleed) - 2.0f;
     open = smooth01(open);
     bleed = smooth01(bleed);
     // DORMANT: a small clinical window; MANIFEST: the whole space between the strips;
     // POSSESSED: the full stage width, clear of the retracted strips (scene readouts stay visible).
     const float d[4] = {112.0f, 62.0f, 736.0f, 414.0f};
     const float m[4] = {12.0f, header_h(0.0f) + 6.0f, kW - 24.0f, kH - header_h(0.0f) - footer_h(0.0f) - 12.0f};
-    const float full[4] = {0.0f, header_h(1.0f) + 1.0f, kW, kH - header_h(1.0f) - footer_h(1.0f) - 2.0f};
+    const float full[4] = {0.0f, header_h(1.0f) + 2.0f, kW, kH - header_h(1.0f) - footer_h(1.0f) - 4.0f};
     float r[4];
     for (int i = 0; i < 4; ++i) r[i] = lerpf(lerpf(d[i], m[i], open), full[i], bleed);
-    return g.rect(r[0], r[1], r[2], r[3]);
+    const float y0 = maxf(r[1], top_min);
+    const float y1 = minf(r[1] + r[3], bottom_max);
+    // Snap inward so the device-pixel rounding never pushes the edge under a strip.
+    const Rect out = g.rect(r[0], y0, r[2], y1 - y0);
+    const float lo = g.sy(top_min), hi = g.sy(bottom_max);
+    const float oy0 = out.y < lo ? std::ceil(lo * g.dpr) / g.dpr : out.y;
+    const float oy1 = out.bottom() > hi ? std::floor(hi * g.dpr) / g.dpr : out.bottom();
+    return Rect{out.x, oy0, out.w, oy1 - oy0};
 }
 
 // ------------------------------------------------------------------------------------- backdrop
@@ -204,7 +217,8 @@ void overlay(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, cons
         return;
     }
     const float u = g.u;
-    if (sh.phase == kPhaseIdle && f.state != 1) {
+    // Standby, or paused mid-track (the scene stays, the plate says why the levels read -INF).
+    if ((sh.phase == kPhaseIdle && f.state != 1) || (sh.phase == kPhaseLive && f.state == 2)) {
         // A small plate centred on the body, on a screen backing so it never reads over scene lines.
         const char* s = f.state == 2 ? "HOLD  //  SIGNAL PAUSED" : "STANDBY  //  SUMMON A TRACK";
         const float w = pixel_font::width(s, g.px) + 16.0f * u, h = 7.0f * g.px + 10.0f * u;

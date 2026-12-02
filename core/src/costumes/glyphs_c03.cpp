@@ -2,7 +2,7 @@
 // swallowtail cut, carrying marks in an INVENTED grammar that is not any script: a dot triad, a chamfered
 // spiral, a stepped lightning stroke between two tick ladders, and a round seal with a diamond core.
 // No real characters (Latin, CJK or other), text, temple or deity names are drawn.
-// Cap = square seal stamp; corner = square-spiral key fret bracket.
+// Cap = square seal stamp with a diamond mark; corner = bracket with tick ladders and a diamond seal.
 // Original work authored for this repo as 32x32 vector strokes + 24x24 dot matrix; no third-party art.
 #include "costumes/glyphs.h"
 
@@ -59,18 +59,27 @@ const uint32_t kEmblemMatrix[kGlyphMatrixRows] = {
     0b000000011000000110000000,  // r23 swallowtail
 };
 
-// Cap: peak glyph (strokes only, not mirrored).
+// Cap: peak glyph (strokes only, not mirrored). A seal stamp carrying the emblem's own marks: the
+// diamond core of the round seal set on its point inside the square, with a core dot. Closed shapes
+// only, no open hooks or spirals, so it cannot be read as a letter at 12-32 px.
 const int8_t kCapStrokes[] = {
     9, 7,3, 25,3, 29,7, 29,25, 25,29, 7,29, 3,25, 3,7, 7,3,  // seal stamp, chamfered square
-    8, 22,22, 22,10, 10,10, 10,22, 18,22, 18,14, 14,14, 14,18,  // square-spiral mark
+    5, 16,9, 23,16, 16,23, 9,16, 16,9,  // diamond on its point
+    5, 15,15, 17,15, 17,17, 15,17, 15,15,  // core dot
     0};
 
-// Corner: top-left bracket; the renderer rotates it for the other corners.
+// Corner: top-left bracket; the renderer rotates it for the other corners. A chamfered bracket with
+// a tick ladder hanging from each arm (offset half a step, as on the emblem) and a small diamond
+// seal in the crook.
 const int8_t kCornerStrokes[] = {
     4, 31,1, 5,1, 1,5, 1,31,  // chamfered bracket
-    7, 5,15, 5,5, 15,5, 15,13, 9,13, 9,9, 12,9,  // square-spiral fret
-    7, 19,5, 19,9, 23,9, 23,5, 27,5, 27,9, 31,9,  // meander along top
-    7, 5,19, 9,19, 9,23, 5,23, 5,27, 9,27, 9,31,  // meander along left
+    5, 9,5, 13,9, 9,13, 5,9, 9,5,  // diamond seal in the crook
+    2, 18,1, 18,4,  // tick ladder along the top
+    2, 23,1, 23,4,
+    2, 28,1, 28,4,
+    2, 1,20, 4,20,  // tick ladder along the left, offset half a step
+    2, 1,25, 4,25,
+    2, 1,30, 4,30,
     0};
 
 }  // namespace

@@ -203,6 +203,83 @@ GW_TEST(polygraph_pen_deflection_is_linear_in_value_over_the_lane) {
     for (int p = 0; p < 3; ++p) GW_CHECK(tip[2][p + 1] > tip[0][p]);
 }
 
+// ANOMALY / ENTITY CONFIRMED stamps: the text stays inside its box, boxes never overlap each other and
+// no pen trace point lies under a box. Stamp boxes are the scene's kSlotScreen polygons; the DOTS
+// records drawn after a box (until the next polygon or trace) are its text.
+GW_TEST(polygraph_stamps_fit_their_text_and_never_cover_traces_or_each_other) {
+    DrawList dl(kDrawListCapacity, kStringCapacity);
+    struct Size { float w, h, dpr; };
+    const Size sizes[4] = {{960.0f, 540.0f, 1.0f}, {1280.0f, 720.0f, 1.0f}, {1280.0f, 720.0f, 2.0f},
+                           {2560.0f, 1440.0f, 1.0f}};
+    struct Box { float x0, y0, x1, y1; };
+    // Seal glyphs and box outlines are shorter polylines; after 2 s each trace is longer than this.
+    const int glyph_max_points = 64;
+    int boxes_seen = 0;
+    for (const Size& sz : sizes) {
+        for (int st = 0; st < 4; ++st) {
+            Rig rig(sz.w, sz.h, sz.dpr);
+            std::memset(g_mem, 0, sizeof(g_mem));
+            kScenePolygraph.reset(g_mem);
+            rig.set_state(st, st);   // a different archetype per state
+            for (int i = 0; i < 60 * 40; ++i) {
+                const float t = static_cast<float>(i) / 60.0f;
+                rig.music(t);
+                rig.ft.flux = std::fmod(t, 1.0f) < 0.1f ? 0.9f : 0.2f;   // an anomaly about every second
+                dl.begin();
+                kScenePolygraph.build(dl, rig.f, rig.c);
+                dl.end();
+                if (i < 120 || i % 6 != 0) continue;
+                Box box[64];
+                int nb = 0, cur = -1;
+                bool text_in = true, traces_clear = true;
+                static float trace_xy[2 * 4 * 1040];   // four traces of up to kHist + 2 points
+                int nt = 0;
+                walk(dl, [&](int op, int slot, const float* a, int argc) {
+                    if (op == kOpPolygon) {
+                        cur = -1;
+                        if (slot != kSlotScreen || nb >= 64) return;
+                        Box b{1e9f, 1e9f, -1e9f, -1e9f};
+                        for (int j = 1; j + 1 < argc; j += 2) {
+                            b.x0 = std::fmin(b.x0, a[j]), b.x1 = std::fmax(b.x1, a[j]);
+                            b.y0 = std::fmin(b.y0, a[j + 1]), b.y1 = std::fmax(b.y1, a[j + 1]);
+                        }
+                        box[nb] = b;
+                        cur = nb++;
+                    } else if (op == kOpPolyline && static_cast<int>(a[1]) > glyph_max_points) {   // a pen trace
+                        cur = -1;
+                        for (int j = 2; j + 1 < argc && nt < 4 * 1040; j += 2, ++nt) {
+                            trace_xy[2 * nt] = a[j];
+                            trace_xy[2 * nt + 1] = a[j + 1];
+                        }
+                    } else if (op == kOpDots && cur >= 0) {
+                        const Box& b = box[cur];
+                        const float h = 0.5f * a[0];
+                        for (int j = 2; j + 1 < argc; j += 2)
+                            if (a[j] - h < b.x0 || a[j] + h > b.x1 || a[j + 1] - h < b.y0 || a[j + 1] + h > b.y1)
+                                text_in = false;
+                    }
+                });
+                bool apart = true;
+                for (int p = 0; p < nb; ++p) {
+                    for (int q = p + 1; q < nb; ++q)
+                        if (box[p].x0 < box[q].x1 && box[q].x0 < box[p].x1 && box[p].y0 < box[q].y1 &&
+                            box[q].y0 < box[p].y1)
+                            apart = false;
+                    for (int j = 0; j < nt; ++j) {
+                        const float x = trace_xy[2 * j], y = trace_xy[2 * j + 1];
+                        if (x > box[p].x0 && x < box[p].x1 && y > box[p].y0 && y < box[p].y1) traces_clear = false;
+                    }
+                }
+                boxes_seen += nb;
+                GW_CHECK_MSG(text_in && apart && traces_clear, "%gx%g@%g state %d frame %d: text %d apart %d clear %d",
+                             sz.w, sz.h, sz.dpr, st, i, text_in, apart, traces_clear);
+                if (!(text_in && apart && traces_clear)) break;
+            }
+        }
+    }
+    GW_CHECK_MSG(boxes_seen > 100, "only %d stamp boxes drawn", boxes_seen);
+}
+
 GW_TEST(procession_beats_release_marchers_and_flux_sets_pace) {
     DrawList dl(kDrawListCapacity, kStringCapacity);
     for (int busy = 0; busy < 2; ++busy) {

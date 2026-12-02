@@ -1,12 +1,18 @@
 // S-04 POLYGRAPH: a ghost lie detector. Four pens scratch a ruled paper strip that scrolls
 // right to left; sudden spectral change is stamped ANOMALY with a frequency readout.
+// The strip carries an EVENT channel along its top edge, above the four pen lanes: every anomaly
+// is an event-pen tick on that channel's baseline, and a tick gets an ANOMALY stamp in the channel
+// when the previous stamp has scrolled at least one stamp width away. Stamps therefore never touch
+// a pen lane (no trace is ever covered) and never overlap each other; all stamp metrics are
+// multiples of the font pixel, so the text fits its box at every scale.
 // Feature -> visual: low / mid / high / onset -> pen 1..4 deflection (deflection = value, 0..1 of
-// the lane); flux spike -> ANOMALY stamp; centroid -> the stamp's and readout's frequency.
+// the lane); flux spike -> event tick + ANOMALY stamp; centroid -> the stamp's and readout's
+// frequency.
 // States: DORMANT a narrow grey strip, neutral stamps; AWAKE accent seeps into the major ruling and
 // the stamps; MANIFEST the strip opens, stamps carry the archetype cap glyph as a seal and the
 // emblem shows as a faint watermark; POSSESSED the chart runs at double speed, pens write in the
 // archetype hot colour with glow, the watermark lights with the spectrum and one ENTITY CONFIRMED
-// stamp slams across the strip.
+// stamp slams into the event channel at the strip's left end.
 #include <cmath>
 #include <cstring>
 
@@ -24,14 +30,14 @@ constexpr int kPens = 4;
 constexpr int kHist = 1024;            // samples; at kRate this is ~34 s of paper
 constexpr float kRate = 30.0f;         // samples per second
 constexpr float kChartSpeed = 30.0f;   // stage units per second at 1x ("25 MM/S")
-constexpr int kStamps = 16;
+constexpr int kStamps = 48;            // event ticks on the paper (>= 0.9 s apart, so 48 cover the strip)
 constexpr float kOffScale = 0.97f;
 
 struct Stamp {
     float dist;   // paper position where it was pressed
     float hz;
     float age;
-    int row;
+    int labeled;  // carries an ANOMALY stamp (else a bare tick)
     int live;
 };
 
@@ -50,6 +56,8 @@ struct State {
     Stamp stamp[kStamps];
     int stamp_next;
     float speed;       // current chart speed multiplier
+    float last_label;  // paper position of the newest labelled stamp
+    float label_span;  // paper travel (stage units) one stamp needs, set by build() each frame
 };
 static_assert(sizeof(State) <= kSceneMemBytes, "POLYGRAPH state exceeds scene memory");
 
@@ -88,6 +96,7 @@ void reset(void* mem) {
     std::memset(s, 0, sizeof(State));
     s->speed = 1.0f;
     s->since_anomaly = 10.0f;
+    s->last_label = -1.0e6f;
     for (float& t : s->offscale_t) t = 10.0f;
 }
 
@@ -122,7 +131,8 @@ void advance(State& s, const Frame& fr, const Features& ft, const forms::Look& k
         st.dist = s.paper;
         st.hz = centroid_hz(fr, ft.centroid);
         st.age = 0.0f;
-        st.row = s.anomalies % 3;
+        st.labeled = s.paper - s.last_label >= s.label_span ? 1 : 0;
+        if (st.labeled) s.last_label = s.paper;
         st.live = 1;
         s.stamp_next = (s.stamp_next + 1) % kStamps;
         ++s.anomalies;
@@ -141,13 +151,22 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     const Rect B = c.body;
     const float u = c.u;
     if (!(B.w > 8.0f && B.h > 8.0f) || !k.a) return;
-    advance(s, fr, ft, k, c.dt);
 
     const float hair = k.hair;
     const float glow = 0.3f * k.r2 + 0.7f * k.surge;
     const float enter = smooth01(c.cut_t);
     const float px = snap(1.5f * u, hair);
-    const float lp = snap(1.0f * u, hair);
+
+    // ---- stamp metrics, all in font pixels so the text fits the box at every scale:
+    // [pad][seal 16 px][pad][two 7 px lines, pad between][pad], pad = 2 px; box height 20 px.
+    const float spad = 2.0f * px;
+    const float seal_sz = 2.0f * 7.0f * px + spad;
+    const float sh = seal_sz + 2.0f * spad;
+    const float band_gap = 1.5f * px;
+    const float band_h = sh + 2.0f * band_gap;
+    // widest stamp: seal + 8 characters ("22.1KHZ" is 7), plus one font pixel of clear paper
+    s.label_span = (3.0f * spad + seal_sz + pixel_font::width_n(8, px) + 4.0f * px) / u;
+    advance(s, fr, ft, k, c.dt);
 
     // ---- geometry: the strip opens with the state
     const float open = 0.48f + 0.10f * k.r1 + 0.16f * k.r2 + 0.12f * k.surge;
@@ -158,8 +177,11 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     const float x0 = pen_x - (pen_x - x_left) * enter;
     const Rect P{x0, B.y + 0.47f * B.h - 0.5f * ph, B.right() - 0.02f * B.w - x0, ph};
     const Rect paper{P.x, P.y, pen_x + 0.03f * B.w - P.x, P.h};
-    const float lane_h = P.h / kPens;
+    // the EVENT channel runs along the top of the strip, the four pen lanes below it
+    const Rect L{P.x, P.y + band_h, P.w, P.h - band_h};
+    const float lane_h = L.h / kPens;
     const float pad = 0.14f * lane_h;
+    const float lw1 = maxf(hair, 1.0f * u);
 
     // paper sheet
     k.color(dl, kSlotScreen, 1.0f);
@@ -171,7 +193,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     k.color(dl, kSlotGrid, 1.0f);
     for (int p = 0; p < kPens; ++p) {
         for (int q = 1; q < 4; ++q) {
-            const float y = P.y + lane_h * static_cast<float>(p) + pad + (lane_h - 2.0f * pad) * static_cast<float>(q) / 4.0f;
+            const float y = L.y + lane_h * static_cast<float>(p) + pad + (lane_h - 2.0f * pad) * static_cast<float>(q) / 4.0f;
             dl.line(paper.x, y, paper.right(), y, hair);
         }
     }
@@ -192,15 +214,16 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
             dl.line(x, paper.y, x, paper.bottom(), hair);
         }
     }
-    // lane separators and baselines
+    // paper edge, event baseline and lane separators; pen baselines
     k.color(dl, kSlotInkDim, 0.7f);
+    dl.line(paper.x, P.y, paper.right(), P.y, hair);
     for (int p = 0; p <= kPens; ++p) {
-        const float y = P.y + lane_h * static_cast<float>(p);
+        const float y = L.y + lane_h * static_cast<float>(p);
         dl.line(paper.x, y, paper.right(), y, hair);
     }
     k.color(dl, kSlotInkDim, 0.45f);
     for (int p = 0; p < kPens; ++p) {
-        const float yb = P.y + lane_h * static_cast<float>(p + 1) - pad;
+        const float yb = L.y + lane_h * static_cast<float>(p + 1) - pad;
         dl.line(paper.x, yb, paper.right(), yb, hair);
     }
     // writing line
@@ -209,73 +232,83 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
 
     // ---- MANIFEST+: emblem watermark (field layer, alpha <= 0.22), lit by the spectrum in POSSESSED
     if (k.r2 > 0.01f && k.a->emblem.matrix) {
-        const float gs = minf(P.h * 0.9f, (pen_x - paper.x) * 0.5f);
-        const Rect gb{paper.x + 0.5f * (pen_x - paper.x) - 0.5f * gs, P.cy() - 0.5f * gs, gs, gs};
+        const float gs = minf(L.h * 0.9f, (pen_x - paper.x) * 0.5f);
+        const Rect gb{paper.x + 0.5f * (pen_x - paper.x) - 0.5f * gs, L.cy() - 0.5f * gs, gs, gs};
         const float wa = minf(0.22f, 0.08f * k.r2 + 0.14f * k.surge) * k.alpha;
         glyph::matrix(dl, k.a->emblem, gb, fr.bands, kBandCount, k.surge, 0.7f, k.acc(kAccentField), wa,
                       k.acc(kAccentField), 0.35f * wa);
     }
 
-    // ---- stamps
+    // ---- POSSESSED stamp box, laid out first: event stamps keep clear of it
+    const bool entity = k.surge > 0.03f;
+    const char* msg = "ENTITY CONFIRMED";
+    float big = 2.0f * px;
+    float etw = pixel_font::width(msg, big);
+    if (3.0f * spad + seal_sz + etw > 0.9f * (pen_x - paper.x)) {
+        big = px;
+        etw = pixel_font::width(msg, big);
+    }
+    const Rect er{paper.x + 2.0f * px, P.y + band_gap, 3.0f * spad + seal_sz + etw, sh};
+
+    // ---- event channel: a faint guide through the lanes (under the traces) and a tick per anomaly
+    const int ink = k.r1 > 0.01f ? k.acc(kAccent) : kSlotInk;
+    const float ia = k.r1 > 0.01f ? 0.45f + 0.35f * k.r1 : 0.6f;
     for (int i = 0; i < kStamps; ++i) {
         Stamp& st = s.stamp[i];
         if (!st.live) continue;
+        const float xt = pen_x - (s.paper - st.dist) * u;
+        if (xt <= paper.x) {
+            st.live = 0;
+            continue;
+        }
+        k.color(dl, ink, 0.16f * ia);
+        dl.line(xt, L.y, xt, L.bottom(), hair);
+        k.color(dl, ink, ia);
+        dl.line(xt, L.y, xt, L.y - 0.5f * sh, lw1);
+    }
+    // ---- ANOMALY stamps: in the channel, right edge on their tick, at most one per stamp width
+    const bool seal = k.r2 > 0.01f;
+    for (int i = 0; i < kStamps; ++i) {
+        const Stamp& st = s.stamp[i];
+        if (!st.live || !st.labeled) continue;
         Line l2;
         freq_text(l2.t, st.hz);
         const char* t1 = "ANOMALY";
-        const float sw = pixel_font::width(t1, px) + 10.0f * u;
-        const bool seal = k.r2 > 0.01f;
-        const float gsz = 7.0f * px * 2.0f + 4.0f * u;
-        const float w = sw + (seal ? gsz + 3.0f * u : 0.0f);
-        const float h = 7.0f * px * 2.0f + 9.0f * u;
-        const float xc = pen_x - (s.paper - st.dist) * u - 0.5f * w - 6.0f * u;
-        if (xc + w < paper.x) { st.live = 0; continue; }
-        if (xc < paper.x + 2.0f * u) continue;   // fully on the paper or not at all
-        const float y = P.y + pad * 0.5f + static_cast<float>(st.row) * (P.h - h - pad) * 0.5f;
+        const float tw = maxf(pixel_font::width(t1, px), pixel_font::width(l2.str(), px));
+        const float w = spad + (seal ? seal_sz + spad : 0.0f) + tw + spad;
+        const Rect r{pen_x - (s.paper - st.dist) * u - w, P.y + band_gap, w, sh};
+        if (r.x < paper.x + px) continue;                       // scrolling off: the tick stays
+        if (entity && r.x < er.right() + 2.0f * px) continue;   // passing under ENTITY CONFIRMED
         const float press = fr.reduced_motion ? 1.0f : smooth01(st.age / 0.12f);
-        const float a = (0.35f + 0.65f * press);
-        const Rect r{xc, y, w, h};
-        const int ink = k.r1 > 0.01f ? k.acc(kAccent) : kSlotInk;
-        const float ia = k.r1 > 0.01f ? 0.45f + 0.35f * k.r1 : 0.6f;
-        k.color(dl, kSlotScreen, 0.6f * a);
-        shapes::chamfer_fill(dl, r, 3.0f * u, shapes::kTL | shapes::kBR);
+        const float a = 0.35f + 0.65f * press;
+        k.color(dl, kSlotScreen, 0.92f * a);
+        shapes::chamfer_fill(dl, r, spad, shapes::kTL | shapes::kBR);
         if (press < 1.0f) dl.set_glow(glow * (1.0f - press));
         k.color(dl, ink, ia * a);
-        shapes::chamfer_stroke(dl, r, 3.0f * u, maxf(hair, 1.0f * u), shapes::kTL | shapes::kBR);
-        shapes::chamfer_stroke(dl, r.inset(2.0f * u, 2.0f * u), 2.0f * u, hair, shapes::kTL | shapes::kBR);
-        float tx = r.x + 3.0f * u + 1.5f * u;
+        shapes::chamfer_stroke(dl, r, spad, lw1, shapes::kTL | shapes::kBR);
+        float tx = r.x + spad;
         if (seal) {
-            const glyph::Xform xf{r.x + 3.0f * u, r.cy() - 0.5f * gsz + 0.5f * u, gsz - 2.0f * u, 0};
             k.color(dl, k.acc(kAccentHot), 0.95f * k.r2 * a);
-            glyph::stroke(dl, k.a->cap, xf, maxf(hair, 0.9f * u));
-            tx += gsz + 1.0f * u;
+            glyph::stroke(dl, k.a->cap, glyph::Xform{tx, r.y + spad, seal_sz, 0}, maxf(hair, 0.9f * u));
+            tx += seal_sz + spad;
         }
         dl.set_glow(0.0f);
         k.color(dl, ink, minf(1.0f, ia + 0.2f) * a);
-        pixel_font::draw(dl, tx, r.y + 3.5f * u, px, t1, kAlignLeft, 1.0f, fr.text_sink);
-        pixel_font::draw(dl, tx, r.y + 5.5f * u + 7.0f * px, px, l2.str(), kAlignLeft, 1.0f, fr.text_sink);
+        pixel_font::draw(dl, tx, r.y + spad, px, t1, kAlignLeft, 1.0f, fr.text_sink);
+        pixel_font::draw(dl, tx, r.y + 2.0f * spad + 7.0f * px, px, l2.str(), kAlignLeft, 1.0f, fr.text_sink);
     }
 
-    // ---- POSSESSED: ENTITY CONFIRMED across the strip
-    if (k.surge > 0.03f) {
-        const float big = snap(3.0f * u, hair);
-        const char* msg = "ENTITY CONFIRMED";
-        const float tw = pixel_font::width(msg, big);
-        const float gsz = 7.0f * big * 1.6f;
-        const float w = tw + gsz + 20.0f * u;
-        const float h = 7.0f * big + 16.0f * u;
-        const float cxm = paper.x + 0.5f * (pen_x - paper.x);
-        const float scale = fr.reduced_motion ? 1.0f : 1.0f + 0.25f * (1.0f - smooth01(k.surge * 2.5f));
-        const Rect r{cxm - 0.5f * w * scale, P.cy() - 0.5f * h * scale, w * scale, h * scale};
-        k.color(dl, kSlotScreen, 0.6f * k.surge);
-        shapes::chamfer_fill(dl, r, 5.0f * u, shapes::kAll);
+    // ---- POSSESSED: ENTITY CONFIRMED pressed into the channel at the strip's left end
+    if (entity) {
+        k.color(dl, kSlotScreen, 0.95f * k.surge);
+        shapes::chamfer_fill(dl, er, spad, shapes::kAll);
         dl.set_glow(glow);
         k.color(dl, k.acc(kAccentHot), k.surge);
-        shapes::chamfer_stroke(dl, r, 5.0f * u, maxf(hair, 2.0f * u), shapes::kAll);
-        shapes::chamfer_stroke(dl, r.inset(4.0f * u, 4.0f * u), 3.0f * u, hair, shapes::kAll);
-        const glyph::Xform xf{r.x + 8.0f * u * scale, r.cy() - 0.5f * gsz, gsz, 0};
-        glyph::stroke(dl, k.a->cap, xf, maxf(hair, 1.4f * u));
-        pixel_font::draw(dl, xf.x + gsz + 6.0f * u, r.cy() - 3.5f * big, big, msg, kAlignLeft, 1.0f, fr.text_sink);
+        shapes::chamfer_stroke(dl, er, spad, maxf(hair, 1.5f * u), shapes::kAll);
+        shapes::chamfer_stroke(dl, er.inset(px, px), spad - px, hair, shapes::kAll);
+        glyph::stroke(dl, k.a->cap, glyph::Xform{er.x + spad, er.y + spad, seal_sz, 0}, maxf(hair, 1.2f * u));
+        pixel_font::draw(dl, er.x + 2.0f * spad + seal_sz, er.y + 0.5f * (sh - 7.0f * big), big, msg, kAlignLeft, 1.0f,
+                         fr.text_sink);
         dl.set_glow(0.0f);
     }
 
@@ -285,7 +318,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     const float lw = maxf(hair, 1.0f * u);
     const float ink_hot = k.surge;
     for (int p = 0; p < kPens; ++p) {
-        const float yb = P.y + lane_h * static_cast<float>(p + 1) - pad;
+        const float yb = L.y + lane_h * static_cast<float>(p + 1) - pad;
         const float span = lane_h - 2.0f * pad;
         int n = 0;
         xy[0] = pen_x;
@@ -322,12 +355,13 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     }
 
     // ---- pen carriage: arms, pivots, counterweights, labels
+    const float lx = B.right() - 4.0f * u;
     for (int p = 0; p < kPens; ++p) {
-        const float yb = P.y + lane_h * static_cast<float>(p + 1) - pad;
+        const float yb = L.y + lane_h * static_cast<float>(p + 1) - pad;
         const float span = lane_h - 2.0f * pad;
         const float v = vals_live[p];
         const float ty = yb - v * span;
-        const float py = P.y + lane_h * (static_cast<float>(p) + 0.5f);
+        const float py = L.y + lane_h * (static_cast<float>(p) + 0.5f);
         const bool off_scale = s.offscale_t[p] < 0.4f;
         // arm
         k.color(dl, kSlotInk, 0.9f);
@@ -359,13 +393,29 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         nl.t.append_uint(static_cast<unsigned>(p + 1), 1);
         nl.t.append(" ");
         nl.t.append(kPenName[p]);
-        const float lx = B.right() - 4.0f * u;
         k.color(dl, off_scale ? (k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotWarn) : kSlotHudDim, 1.0f);
-        pixel_font::draw(dl, lx, py - 7.0f * lp - 9.0f * u, lp, nl.str(), kAlignRight, 1.0f, fr.text_sink);
+        // name above, value below the pivot line, kept tight so each pair reads as one pen in narrow lanes
+        pixel_font::draw(dl, lx, py - 7.0f * px - spad, px, nl.str(), kAlignRight, 1.0f, fr.text_sink);
         Line vl;
         vl.t.append_fixed2(v);
         k.color(dl, kSlotHudDim, 1.0f);
-        pixel_font::draw(dl, lx, py + 9.0f * u, lp, vl.str(), kAlignRight, 1.0f, fr.text_sink);
+        pixel_font::draw(dl, lx, py + spad, px, vl.str(), kAlignRight, 1.0f, fr.text_sink);
+    }
+
+    // ---- event pen: rides the channel baseline and kicks up for each anomaly
+    {
+        const float epy = P.y + 0.5f * band_h;
+        const float ey = L.y - (s.since_anomaly < 0.15f ? 0.5f * sh : 0.0f);
+        k.color(dl, kSlotInk, 0.9f);
+        dl.line(pivot_x, epy, pen_x, ey, lw1);
+        const float sz = 3.0f * u;
+        const float tri[6] = {pen_x, ey, pen_x + 2.0f * sz, ey - sz, pen_x + 2.0f * sz, ey + sz};
+        if (s.since_anomaly < 0.15f) k.color(dl, ink, 1.0f);
+        dl.polygon(3, tri);
+        k.color(dl, kSlotInk, 1.0f);
+        dl.rect(pivot_x - 1.5f * u, epy - 1.5f * u, 3.0f * u, 3.0f * u);
+        k.color(dl, kSlotHudDim, 1.0f);
+        pixel_font::draw(dl, lx, epy - 3.5f * px, px, "EVENT", kAlignRight, 1.0f, fr.text_sink);
     }
 
     // ---- readouts

@@ -131,7 +131,7 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     const float hair = k.hair;
     const float glow = 0.3f * k.r2 + 0.7f * k.surge;
     const float enter = smooth01(c.cut_t);
-    const float px = snap(1.5f * u, hair);
+    const float px = c.px > 0.0f ? c.px : snap(1.5f * u, hair);
     const float lp = snap(1.0f * u, hair);
     const float cx = B.cx(), cy = B.y + 0.47f * B.h;
     // The bearing labels sit 22 units outside the rim and the readout row below: keep both in the body.
