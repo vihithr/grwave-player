@@ -301,7 +301,7 @@ Panels layout(Rect vp, float dpr, int rows) {
     const Rect face = P.face;
 
     const float line_h = 7.0f * m.tp;
-    const float hh = maxf(gs, static_cast<float>(rows) * line_h + static_cast<float>(rows - 1) * maxf(2.0f, 3.0f * m.s) + pad * 0.6f);
+    const float hh = maxf(gs, static_cast<float>(rows) * line_h + static_cast<float>(rows - 1) * maxf(2.0f, 3.0f * m.s) + pad * 0.6f + line_h * 0.45f);
     const float side_pad = gs + pad * 0.9f;
     P.header = Rect{face.x + side_pad, face.y + pad * 0.5f, face.w - 2.0f * side_pad, hh};
     const float rh = maxf(gs, line_h * 1.5f + pad * 0.6f);
@@ -398,7 +398,6 @@ void build(DrawList& dl, const Frame& f, Rect vp) {
     const char* sc = lc.str();
 
     Panels P = layout(vp, f.dpr, 2);
-    if (!P.valid && vp.w >= 96.0f && vp.h >= 96.0f) P = layout(vp, f.dpr, 2);
     if (!(vp.w >= 96.0f && vp.h >= 96.0f)) return;
     const float gapx = 3.0f * 6.0f * m.tp;
     const float need = pixel_font::width(sa, m.tp) + pixel_font::width(sb, m.tp) + pixel_font::width(sc, m.tp) + 2.0f * gapx;
@@ -441,7 +440,7 @@ void build(DrawList& dl, const Frame& f, Rect vp) {
     for (const Rect& r : panels) panel_fill(dl, r, m);
     spectrum_graticule(tx, f, P, m);
     scope_graticule(dl, P, m);
-    entity_idle(tx, f, P.entity.inset(2.0f, 2.0f), m, 1.0f - 0.85f * cur.r1);
+    entity_idle(tx, f, P.entity.inset(2.0f, 2.0f), m, 1.0f - cur.r1);
 
     // ---- scene, with the slice wipe (or a crossfade under reduced motion) between archetypes
     Scene scn{dl, f, P, Clip{}};
@@ -520,7 +519,7 @@ void build(DrawList& dl, const Frame& f, Rect vp) {
         dl.set_glow(0.0f);
     }
     // header row 2 (and 3)
-    const float y2 = hy + 7.0f * brand_px + row_gap;
+    const float y2 = hy + 7.0f * brand_px + row_gap + 0.25f * line_h;
     const float sw = 3.0f * m.tp;   // accent swatch before the code
     dl.set_color(cur.acc(kAccent), 0.25f + 0.75f * cur.r1);
     dl.rect(hx, y2, sw, line_h);
