@@ -60,6 +60,7 @@ export class MockCore {
   setOverview() {}
   setPlaylist() {}
   pageBy() {}
+  debugFeatures() { return null; }
   setTrackInfo(title, positionS, durationS) {
     this._title = title;
     this._pos = positionS;

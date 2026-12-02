@@ -37,6 +37,9 @@ float txt(DrawList& dl, const Frame& f, float x, float y, float px, int slot, fl
     return pixel_font::draw(dl, x, y, px, s, align, 1.0f, f.text_sink);
 }
 
+// POSSESSED amount 0..1 for the face (the surge envelope; never under reduced motion).
+float possessed(const forms::Look& k) { return k.reduced ? 0.0f : smooth01(k.surge * 1.25f); }
+
 Rect R(const stage::Geo& g, Rect r) { return g.rect(r.x, r.y, r.w, r.h); }
 
 int clamp_state(int s) { return s < 0 ? 0 : (s > 3 ? 3 : s); }
@@ -201,8 +204,12 @@ void header(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look
         rx -= w_bpm + gap;
     }
     {
-        const float w = txt(dl, f, rx, ty, px, kSlotHud, 1.0f, sv[si], kAlignRight);
-        // state blocks take the accent from AWAKE on
+        // POSSESSED: the state readout takes the archetype's light ink (>= 4.5:1 on the field backing)
+        const float w = txt(dl, f, rx, ty, px, possessed(k) > 0.3f ? k.acc(kAccentInk) : kSlotHud, 1.0f, sv[si], kAlignRight);
+        if (possessed(k) > 0.3f) {   // and a hot underline under it
+            dl.set_color(k.acc(kAccentHot), possessed(k));
+            dl.rect(rx - w, g.snap(ty + th + 2.0f * px), w, maxf(2.0f * g.hair, g.snap(1.0f * px)));
+        }
         rx -= w + gap;
     }
     {
@@ -311,6 +318,12 @@ void wings(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look&
         dl.line(ex0, rows.y, ex0, rows.bottom(), hair);
         dl.line(ex1, rows.y, ex1, rows.bottom(), hair);
         dl.line(g.snap(rows.cx()), rows.y, g.snap(rows.cx()), rows.bottom(), hair);
+        if (possessed(k) > 0.01f) {   // POSSESSED: the wing's edge rails turn into accent bars
+            const float lw = maxf(2.0f * hair, g.snap(1.5f * u));
+            dl.set_color(k.acc(kAccentHot), possessed(k));
+            dl.rect(ex0 - lw, rows.y, lw, rows.h);
+            dl.rect(ex1, rows.y, lw, rows.h);
+        }
         dl.set_color(kSlotInkDim, 0.75f);
         for (int i = 0; i < kWingRows; ++i) {
             const int d = i < c ? c - i : i - c;
@@ -517,8 +530,8 @@ void overview(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Lo
         const int np = d.overview_points;
         // three passes: played L (primary), played R (secondary), unplayed (dim)
         for (int pass = 0; pass < 3; ++pass) {
-            if (pass == 0) dl.set_color(k.r1 > 0.6f ? k.acc(kAccent) : kSlotPrimary, 0.95f);
-            else if (pass == 1) dl.set_color(kSlotSecondary, 0.9f);
+            if (pass == 0) dl.set_color(possessed(k) > 0.3f ? k.acc(kAccentHot) : (k.r1 > 0.6f ? k.acc(kAccent) : kSlotPrimary), 0.95f);
+            else if (pass == 1) dl.set_color(possessed(k) > 0.3f ? k.acc(kAccent2) : kSlotSecondary, 0.9f);
             else dl.set_color(kSlotInkDim, 0.55f);
             for (int c = 0; c < cols; ++c) {
                 const float x = O.x + static_cast<float>(c) * pitch;
@@ -574,13 +587,15 @@ void track_list(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::
         const Rect C = lg.cell[j];
         const bool cur = idx == d.current;
         const float ty = g.snap(C.cy() - 0.5f * th);
+        const float pos = possessed(k);
         if (cur) {
-            dl.set_color(kSlotPanel, 1.0f);
+            if (pos > 0.3f) dl.set_color(k.acc(kAccentField), 0.6f);   // hud_dim stays >= 4.5:1 on it
+            else dl.set_color(kSlotPanel, 1.0f);
             dl.rect(C.x, C.y, C.w, C.h);
-            dl.set_color(k.r1 > 0.35f ? k.acc(kAccent) : kSlotPrimary, 1.0f);
-            dl.rect(C.x, C.y, g.snap(2.0f * u), C.h);
+            dl.set_color(pos > 0.3f ? k.acc(kAccentHot) : (k.r1 > 0.35f ? k.acc(kAccent) : kSlotPrimary), 1.0f);
+            dl.rect(C.x, C.y, g.snap((2.0f + 2.0f * pos) * u), C.h);
         }
-        dl.set_color(kSlotInkDim, cur ? 0.7f : 0.35f);
+        dl.set_color(pos > 0.3f ? k.acc(kAccent) : kSlotInkDim, cur ? 0.7f : (pos > 0.3f ? 0.6f : 0.35f));
         dl.rect(C.x, C.bottom() - hair, C.w, hair);
         if (idx % 5 == 0) {   // pip every 5th: rack rhythm marker
             dl.set_color(kSlotInkDim, 0.8f);
@@ -620,22 +635,43 @@ void track_list(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::
             dur.t.append_mmss(it.dur);
             xr -= txt(dl, f, xr, ty, px, kSlotHudDim, 1.0f, dur.str(), kAlignRight) + 4.0f * u;
         }
-        const float cw_char = 0.66f * size;   // monospace advance (measured ~0.65 em in Chrome)
+        const float cw_char = 0.72f * size;   // monospace advance with margin (fallback fonts run wider on phones)
         const int max_cp = static_cast<int>((xr - x) / cw_char);
         const int cps = it.len > 0 ? utf8_codepoints(d.text + it.off, it.len) : 0;
         const float base_y = g.snap(ty + 3.5f * px + size * 0.36f);
         dl.set_color(cur ? kSlotPrimary : kSlotHudDim, cur ? 0.97f : 0.9f);
         if (cur && cps > max_cp && max_cp > 4 && !k.reduced) {
-            // current cell only: a marquee (hold 1.5 s, then scroll at 20 units/s; frozen while paused)
-            const float tw = static_cast<float>(cps) * cw_char, gap = 6.0f * cw_char;
-            const float speed = 20.0f * u, hold = 1.5f;
-            const float cycle = hold + (tw + gap) / speed;
+            // current cell only: a marquee that steps one whole character at a time (hold 1.5 s, then
+            // 6 characters/s; frozen while paused), so no partial glyph ever sits next to the number.
+            const int gap = 4, loop = cps + gap;
+            const float hold = 1.5f, rate = 6.0f;
+            const float cycle = hold + static_cast<float>(loop) / rate;
             const float ph = std::fmod(k.time, cycle);
-            const float off = ph < hold ? 0.0f : (ph - hold) * speed;
-            dl.clip_rect(x, C.y, xr - x - 3.0f * u, C.h);
-            dl.text(g.snap(x - off), base_y, size, kAlignLeft, kFontMono, d.text + it.off, it.len);
-            dl.text(g.snap(x - off + tw + gap), base_y, size, kAlignLeft, kFontMono, d.text + it.off, it.len);
-            dl.clip_reset();
+            const int s = ph < hold ? 0 : static_cast<int>((ph - hold) * rate) % loop;
+            char buf[2 * kTitleCapacity + 16];
+            TextBuf tb{buf, static_cast<int>(sizeof(buf)), 0};
+            const char* t = d.text + it.off;
+            int b = 0, cp = 0;   // byte offset of code point s
+            while (b < it.len && cp < s) {
+                ++b;
+                while (b < it.len && (static_cast<unsigned char>(t[b]) & 0xC0) == 0x80) ++b;
+                ++cp;
+            }
+            int skip = s > cps ? s - cps : 0;   // the window starts inside the gap
+            for (int n = 0; n < max_cp - 1;) {   // window of max_cp - 1 code points over "title    title"
+                if (b < it.len) {
+                    int e = b + 1;
+                    while (e < it.len && (static_cast<unsigned char>(t[e]) & 0xC0) == 0x80) ++e;
+                    tb.append(t + b, e - b);
+                    b = e;
+                    ++n;
+                } else {
+                    for (int i = skip; i < gap && n < max_cp - 1; ++i, ++n) tb.append(" ");
+                    skip = 0;
+                    b = 0;
+                }
+            }
+            dl.text(x, base_y, size, kAlignLeft, kFontMono, buf, tb.len);
         } else if (max_cp > 2 && it.len > 0) {
             char buf[kTitleCapacity + 8];
             TextBuf tb{buf, static_cast<int>(sizeof(buf)), 0};
@@ -783,12 +819,28 @@ void draw(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowOut& sh, 
         d.page = 0;
     }
 
+    // POSSESSED: the whole face takes the archetype palette for the few seconds of the surge. The
+    // backing is the archetype's dark field tone, so light HUD text keeps >= 4.5:1 on it.
+    const float pos = possessed(k);
+    if (pos > 0.01f) {
+        const Rect H = R(g, kHeader), F = R(g, kFooter);
+        dl.set_color(k.acc(kAccentField), 0.30f * pos);
+        dl.rect(g.st.x, H.bottom(), g.st.w, F.y - H.bottom());
+        dl.set_color(k.acc(kAccentField), 0.6f * pos);   // 0.6 keeps hud_dim >= 4.5:1 for every archetype
+        dl.rect(g.st.x, g.st.y, g.st.w, H.h);
+        dl.set_color(k.acc(kAccentField), 0.6f * pos);
+        dl.rect(g.st.x, F.y, g.st.w, g.st.bottom() - F.y);
+    }
     // rails between the strips (costume pattern from AWAKE on, neutral ticks at rest)
     forms::rail(dl, k, R(g, kRailTop), f.bands, kBandCount, true);
     {   // bottom divider: a plain scale (one costume rail per face keeps the draw list lean)
         const Rect rb = R(g, kRailBottom);
         dl.set_color(kSlotInkDim, 0.5f);
         dl.line(rb.x, rb.cy(), rb.right(), rb.cy(), g.hair);
+        if (pos > 0.01f) {   // POSSESSED: a solid accent bar
+            dl.set_color(k.acc(kAccent), pos);
+            dl.rect(rb.x, g.snap(rb.cy() - g.u), rb.w, maxf(2.0f * g.hair, g.snap(2.0f * g.u)));
+        }
     }
     header(dl, g, f, k, fe, st);
     window_frame(dl, g, f, sh, scene, k);
@@ -797,7 +849,17 @@ void draw(DrawList& dl, const stage::Geo& g, const Frame& f, const ShowOut& sh, 
     // costume corners on the instrument body (wings + window + strip)
     {
         const Rect body = R(g, Rect{kWingL.x, kWingL.y, kWingR.right() - kWingL.x, kWingL.h});
-        const float cs = 14.0f * g.u;
+        if (pos > 0.01f) {   // POSSESSED: the instrument body and the window get an accent frame
+            const float lw = maxf(2.0f * g.hair, g.snap(1.5f * g.u));
+            dl.set_glow(0.5f * pos);
+            dl.set_color(k.acc(kAccent), 0.9f * pos);
+            dl.rect_stroke(body.x - 3.0f * g.u, body.y - 2.0f * g.u, body.w + 6.0f * g.u, body.h + 4.0f * g.u, lw);
+            const Rect w = R(g, kWindow);
+            dl.set_color(k.acc(kAccentHot), 0.8f * pos);
+            dl.rect_stroke(w.x, w.y, w.w, w.h, lw);
+            dl.set_glow(0.0f);
+        }
+        const float cs = (14.0f + 12.0f * pos) * g.u;
         for (int c : {shapes::kTL, shapes::kTR, shapes::kBR, shapes::kBL}) forms::corner(dl, k, body, c, cs);
     }
     now_line(dl, g, f, sh, d);

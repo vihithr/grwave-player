@@ -225,3 +225,51 @@ GW_TEST(tempo_silence_noise_and_pause_do_not_lock_or_drift) {
         GW_CHECK(run.f().bar == 0 && run.f().bpm_conf < 0.5f);
     }
 }
+
+GW_TEST(tempo_coasts_through_a_breakdown_and_stays_in_phase) {
+    // 128 BPM kicks, then 6 s of a pad (no hits, sound goes on), then the same grid again.
+    Train tr;
+    tr.bpm = 128.0;
+    auto g = [&](long i) {
+        const double t = static_cast<double>(i) / kSr;
+        const float pad = 0.3f * std::sin(static_cast<float>(2.0 * kPi * 220.0 * t));
+        return t >= 14.0 && t < 20.0 ? pad : tr.at(i) + 0.05f * pad;
+    };
+    Run run;
+    int lost = 0;
+    bool was_locked = false;
+    int bar_before = 0;
+    std::vector<double> offs;
+    double prev_phase = 0.0;
+    while (run.t < 32.0) {
+        run.frame(g, g);
+        const grwave::Features& f = run.f();
+        if (run.t > 13.9 && run.t < 14.0) bar_before = f.bar;
+        if (run.t > 12.0 && was_locked && f.bpm <= 0.0f) ++lost;
+        if (f.bpm > 0.0f) was_locked = true;
+        if (run.t > 24.0 && f.bpm > 0.0f && prev_phase > 0.7 && f.beat_phase < 0.3) {
+            const double k = std::round((run.t - tr.first_s) / tr.period());
+            offs.push_back(run.t - tr.beat_time(static_cast<int>(k)));
+        }
+        prev_phase = f.beat_phase;
+    }
+    GW_CHECK_MSG(lost == 0, "lock dropped %d frames during the breakdown", lost);
+    GW_CHECK(run.f().bpm > 127.0f && run.f().bpm < 129.0f);
+    // the bar counter kept counting through the breakdown: 18 s at 128 BPM = 9.6 bars on top of the earlier ones
+    GW_CHECK_MSG(run.f().bar - bar_before >= 9, "bar %d -> %d", bar_before, run.f().bar);
+    GW_CHECK(!offs.empty());
+    if (!offs.empty()) {
+        std::sort(offs.begin(), offs.end());
+        const double med = offs[offs.size() / 2];
+        GW_CHECK_MSG(std::fabs(med) < 0.04, "beat clock %.1f ms off the beats after the breakdown", med * 1000.0);
+    }
+    // a breakdown longer than 8 bars (15 s) does let go
+    Run run2;
+    auto g2 = [&](long i) {
+        const double t = static_cast<double>(i) / kSr;
+        const float pad = 0.3f * std::sin(static_cast<float>(2.0 * kPi * 220.0 * t));
+        return t >= 14.0 ? pad : tr.at(i) + 0.05f * pad;
+    };
+    while (run2.t < 40.0) run2.frame(g2, g2);
+    GW_CHECK_MSG(run2.f().bpm == 0.0f, "still locked after 26 s without a beat");
+}

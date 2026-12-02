@@ -72,6 +72,7 @@ struct Mem {
     ElasticClock clock;   // sway clock, frozen while not playing
     int prev_beat;
     float flare_t;        // seconds since the last downbeat (large = settled)
+    kit::Kick kk;         // discrete kick event (low_hit)
 };
 
 constexpr int kArcDots = 144;
@@ -95,6 +96,7 @@ void reset(void* mem) {
     m->clock.reset();
     m->prev_beat = -1;
     m->flare_t = 10.0f;
+    m->kk = kit::Kick{};
 }
 
 float rnd(Mem& m) {
@@ -478,7 +480,9 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     g.cx = body.cx();
     g.cy = body.cy() + kDrop * g.S;
     g.hair = k.hair;
-    g.ring = 1.0f + 0.05f * mu.hold + 0.08f * mu.hit;   // a kick visibly opens the circle
+    const float kick = m.kk.step(mu) * (k.reduced ? 0.4f : 1.0f);
+    // a kick throws the whole circle open (overshoot and settle) and sends a wave across the floor
+    g.ring = 1.0f + 0.05f * mu.hold + 0.13f * kit::shock(m.kk) * (k.reduced ? 0.4f : 1.0f);
     g.wf = k.reduced ? 1.0f : flare_width(m.flare_t);
     Candle cd[kN];
     place(g, cd);
@@ -488,6 +492,20 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     const float lw = maxf(k.hair, 0.9f * g.S);
     const float rx = kRx * g.S * g.ring, ry = kRy * g.S * g.ring;
     const float rx0 = kRx * g.S, ry0 = kRy * g.S;   // fixed scale the breathing ring reads against
+
+    // ---- kick wave: a ring leaving the circle across the floor, thick at the kick, thinning as it goes
+    if (kick > 0.04f) {
+        const float wt = 1.0f - kick / maxf(m.kk.amp, 1e-3f);
+        const float ws = 1.0f + 0.22f * wt;
+        float wxy[2 * 49];
+        for (int i = 0; i <= 48; ++i) {
+            const float a = kTau * static_cast<float>(i) / 48.0f;
+            wxy[2 * i] = g.cx + std::cos(a) * rx0 * ws;
+            wxy[2 * i + 1] = g.cy + std::sin(a) * ry0 * ws;
+        }
+        k.color(dl, k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk, 0.85f * kick);
+        dl.polyline(maxf(k.hair, kit::snap(3.0f * g.S * kick, k.hair)), 49, wxy);
+    }
 
     // ---- floor: graduated lab ring (DORMANT) -> chalk ring -> ritual chords -> lit floor
     if (k.surge > 0.02f) {

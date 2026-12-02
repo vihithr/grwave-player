@@ -84,6 +84,9 @@ void        grwave_playlist_page(grwave_ctx*, int delta);
 /* Canvas click mapping at CSS px (x, y) for the current viewport:
  * [kind 0 none / 1 track / 2 seek / 3 page, index (track index, or page delta +-1), t (seek 0..1)]. */
 const float* grwave_hit_test(grwave_ctx*, float x_css, float y_css);
+/* Debug / verification: 10 floats, valid until the next call:
+ * [low_hit, low_hold, env_l, env_r, bpm, bpm_conf, beat_phase, state 0..3, reveal 0..1, surge 0..1]. */
+const float* grwave_debug_features(grwave_ctx*);
 
 #ifdef __cplusplus
 }

@@ -29,6 +29,10 @@ constexpr float kKeepConf = 0.20f;
 // Detection latency of the onset envelope (analysis window + band attack, measured on click and kick trains):
 // the beat clock is placed this much before the detected onsets so beat_phase wraps on the audible beat.
 constexpr float kLatencyHops = 2.3f;
+constexpr float kCoastBars = 8.0f;       // coast on the locked tempo through a breakdown this long
+constexpr float kSolidConf = 0.50f;      // a lock is "solid" after this much confident time ...
+constexpr float kSolidS = 8.0f;          // ... in seconds, and only a solid lock coasts
+float maxf_(float a, float b) { return a > b ? a : b; }
 constexpr float kPi = 3.14159265358979f;
 
 float lerp_at(const float* a, int cnt, float pos) {
@@ -62,6 +66,7 @@ void TempoTracker::reset() {
     other_lag_ = 0.0f;
     conf_s_ = 0.0f;
     weak_s_ = 0.0f;
+    solid_s_ = 0.0f;
     locked_ = false;
     period_ = 50.0f;
     phase_ = 0.0f;
@@ -156,6 +161,7 @@ void TempoTracker::lock(float period, float p_hops, bool keep_bar) {
     locked_ = true;
     other_ = 0;
     weak_s_ = 0.0f;
+    if (!keep_bar) solid_s_ = 0.0f;
     out_.beat_in_bar = (beat_idx_ - down_ + 4) & 3;
 }
 
@@ -288,7 +294,12 @@ void TempoTracker::estimate() {
             }
         }
         weak_s_ = conf_t < kKeepConf ? weak_s_ + 0.25f : 0.0f;
-        if (weak_s_ >= 2.0f) {
+        // Only a lock that has been solid (confident for a while, kSolidS) coasts: a shaky lock on material with
+        // no steady beat lets go after 2 s, as before.
+        if (conf_t >= kSolidConf) solid_s_ += 0.25f;
+        const bool solid = solid_s_ >= kSolidS;
+        const float coast_s = audible_ && solid ? maxf_(2.0f, kCoastBars * 4.0f * period_ * kHop) : 2.0f;
+        if (weak_s_ >= coast_s) {
             locked_ = false;
             out_.beat_in_bar = 0;
             stable_ = 0;
@@ -298,7 +309,8 @@ void TempoTracker::estimate() {
     }
 }
 
-void TempoTracker::step(float dt, bool playing, float onset, float accent) {
+void TempoTracker::step(float dt, bool playing, float onset, float accent, bool audible) {
+    audible_ = audible;
     out_.downbeat = false;
     if (!playing || !(dt > 0.0f)) return;
     if (!(onset > 0.0f)) onset = 0.0f;

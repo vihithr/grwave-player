@@ -346,3 +346,26 @@ GW_TEST(activation_warm_up_blocks_possessed_and_caps_the_drive) {
     }
     GW_CHECK_MSG(early_p == 0, "POSSESSED inside 9 s of signal after a silent lead-in");
 }
+
+GW_TEST(activation_drop_after_a_breakdown_can_possess_a_brickwalled_master) {
+    using namespace grwave;
+    ActivationParams p;
+    Activation act;
+    act.reset();
+    float bands[kBandCount];
+    float levels[4] = {0.85f, 0.85f, 0.95f, 0.95f};   // loudness never moves: a brickwalled master
+    const float dt = 1.0f / 60.0f;
+    float t = 0.0f, first_p = -1.0f;
+    const float t_break = 20.0f, t_back = 26.0f;
+    for (int i = 0; i < 60 * 40; ++i, t += dt) {
+        const bool breakdown = t >= t_break && t < t_back;
+        const bool hit = std::fmod(t, 0.5f) < 0.12f;
+        for (int b = 0; b < kBandCount; ++b) {
+            if (b < 8) bands[b] = breakdown ? 0.08f : (hit ? 0.9f : 0.55f);
+            else bands[b] = b >= 30 ? 0.5f : 0.45f;
+        }
+        act.step(bands, levels, dt, true, false, p);
+        if (act.out().state == kPossessed && first_p < 0.0f) first_p = t;
+    }
+    GW_CHECK_MSG(first_p >= t_back - 0.1f && first_p < t_back + 4.0f, "first POSSESSED at %f s (the drop is at %f s)", first_p, t_back);
+}

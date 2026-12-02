@@ -11,7 +11,8 @@
 //   history          rows pushed at 15 rows/s (dynamics/history.h), newest at the top; frozen on pause,
 //                    cleared on seek / track change
 //   beat / downbeat  margin tick on the printed row (long + bar number on a locked downbeat)
-//   low_hit          print-head line 1 -> 3 px, feed markers close in
+//   kick (kit::Kick) print-head line slams 1 -> 4 px, feed markers drive 24 units in and double; each kick
+//                    is printed as a hot rule over the low quarter of its row and falls with the record
 //   env_l / env_r    L/R meter columns with peak tick and clip latch; corr -> COR readout
 // States: DORMANT base slots (grid / secondary / primary / ink), AWAKE the steps move to the archetype
 // accents, MANIFEST the cap glyph is the stylus on the print head and the corner glyph frames the record,
@@ -37,13 +38,15 @@ using kit::Line;
 constexpr int kRows = 96;           // 6.4 s at 15 rows/s
 constexpr float kRate = 15.0f;      // rows per second
 constexpr int kShownRows = 90;      // 6 s visible: the -6 s mark sits on the last row
-constexpr int kCols = kBandCount + 2;   // bands, beat flag (0 none, 1 beat, 2 downbeat), bar number % 250
+constexpr int kCols = kBandCount + 2;   // bands, beat flag (0 none, 1 beat, 2 downbeat | kKickBit), bar % 250
+constexpr uint8_t kKickBit = 4;         // a kick fired on this row
 
 struct Mem {
     HistoryRing<kRows, kCols, uint8_t> ring;
     int prev_beat;
-    uint8_t pending;      // beat flag waiting for the next printed row
+    uint8_t pending;      // flags waiting for the next printed row: beat (1) / downbeat (2), | kKickBit
     uint8_t pending_bar;
+    kit::Kick kk;         // discrete kick event from low_hit
 };
 static_assert(sizeof(Mem) <= kSceneMemBytes, "SPECTRAL RECORD state exceeds scene memory");
 
@@ -53,6 +56,7 @@ void reset(void* mem) {
     m->prev_beat = -1;
     m->pending = 0;
     m->pending_bar = 0;
+    m->kk = kit::Kick{};
 }
 
 // Five hard steps (prior SONO thresholds 20 / 70 / 135 / 205 of 255).
@@ -90,9 +94,11 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     }
     if (mu.beat) {
         const uint8_t flag = mu.locked && mu.beat_in_bar == 0 ? 2 : 1;
-        if (flag > m.pending) m.pending = flag;
+        if (flag > (m.pending & 3)) m.pending = static_cast<uint8_t>((m.pending & kKickBit) | flag);
         m.pending_bar = static_cast<uint8_t>(mu.bar % 250);
     }
+    const float kick = m.kk.step(mu) * (k.reduced ? 0.4f : 1.0f);
+    if (m.kk.fired) m.pending |= kKickBit;
     {
         uint8_t row[kCols];
         for (int b = 0; b < kBandCount; ++b) row[b] = static_cast<uint8_t>(unit(f.bands[b]) * 255.0f + 0.5f);
@@ -133,11 +139,13 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     }
     // ---- print head: hot line with feed markers that close in on a kick
     {
-        const float hw = kit::kick_width(mu.hit, hair, u);
+        // a kick slams the head 1 -> 4 px and drives the feed markers 24 units in, twice their size
+        const float hw = kick > 0.08f ? maxf(2.0f * hair, kit::snap((1.0f + 3.0f * kick) * u, hair))
+                                      : kit::kick_width(0.0f, hair, u);
         k.color(dl, k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk, 1.0f);
         dl.rect(rec.x, head_y - 0.5f * hw, rec.w, hw);
-        const float in = 2.0f * u + 4.0f * u * mu.hit;
-        const float tri = 4.0f * u;
+        const float in = 2.0f * u + 24.0f * u * kick;
+        const float tri = (4.0f + 4.0f * kick) * u;
         const float l[6] = {rec.x + in, head_y - tri, rec.x + in + tri, head_y, rec.x + in, head_y + tri};
         const float r[6] = {rec.right() - in, head_y - tri, rec.right() - in - tri, head_y, rec.right() - in, head_y + tri};
         dl.polygon(3, l);
@@ -193,10 +201,18 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         const int bslot = k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk;
         for (int r = 0; r < n; ++r) {
             const uint8_t* row = m.ring.row(r);
-            const uint8_t flag = row[kBandCount];
-            if (!flag) continue;
+            const uint8_t flag = row[kBandCount] & 3;
+            const bool kicked = (row[kBandCount] & kKickBit) != 0;
+            if (!flag && !kicked) continue;
             const float y = kit::snap(wf.y + static_cast<float>(r) * row_h + frac, hair);
             if (y >= wf.bottom()) break;
+            if (kicked) {   // the kick is printed over the low quarter of the record: the drum pattern reads back
+                // ink, not the record's own heat colours: the low bands are the hottest part of the print
+                k.color(dl, kSlotInk, 0.9f);
+                dl.rect(wf.x - 2.0f * u - 6.0f * u, y, kit::snap(0.25f * wf.w + 8.0f * u, hair),
+                        maxf(hair, kit::snap(2.0f * u, hair)));
+            }
+            if (!flag) continue;
             const float len = (flag == 2 ? 10.0f : 4.0f) * u;
             k.color(dl, flag == 2 ? bslot : kSlotInkDim, flag == 2 ? 1.0f : 0.8f);
             dl.rect(wf.x - 2.0f * u - len, y, len, maxf(hair, kit::snap((flag == 2 ? 2.0f : 1.0f) * u, hair)));

@@ -49,8 +49,9 @@ namespace {
 forms::Look make_look(const Archetype& a, const ActivationOut& act, const Frame& f, const stage::Geo& g) {
     forms::Look k;
     k.a = &a;
-    k.r1 = unit(act.reveal_awake);
-    k.r2 = unit(act.reveal_manifest);
+    // POSSESSED is the costume peak: it always wears the full costume, whatever base state it rose from.
+    k.r1 = maxf(unit(act.reveal_awake), unit(act.surge));
+    k.r2 = maxf(unit(act.reveal_manifest), unit(act.surge));
     k.surge = unit(act.surge);
     k.flash = unit(act.flash);
     k.state = act.state < 0 ? 0 : (act.state > 3 ? 3 : act.state);
@@ -404,6 +405,15 @@ void grwave_playlist_page(grwave_ctx* ctx, int delta) {
     const int pages = face::page_count(ctx->pl_count);
     int p = ctx->pl_page + (delta > 0 ? 1 : (delta < 0 ? -1 : 0));
     ctx->pl_page = p < 0 ? 0 : (p >= pages ? pages - 1 : p);
+}
+
+const float* grwave_debug_features(grwave_ctx* ctx) {
+    if (!ctx) return nullptr;
+    const Features& f = ctx->feat;
+    const float v[10] = {f.low_hit, f.low_hold, f.env_l, f.env_r, f.bpm, f.bpm_conf, f.beat_phase,
+                         ctx->act_abi[0], ctx->act_abi[1], ctx->act_abi[2]};
+    for (int i = 0; i < 10; ++i) ctx->debug_abi[i] = finite(v[i]) ? v[i] : 0.0f;
+    return ctx->debug_abi;
 }
 
 const float* grwave_hit_test(grwave_ctx* ctx, float x, float y) {

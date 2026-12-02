@@ -8,12 +8,12 @@
 // Feature -> visual:
 //   position / duration   left (supply) reel radius shrinks, right (take-up) reel grows: progress is physical
 //   low_hold, low_hit     reel rotor speed = elastic clock (base + hold + hit), frozen on pause
-//   low_hit               tape head drops (4 units at hit 1), head gap lights; the tape is pulled taut down
+//   kick (kit::Kick)      tape head slams 10 units down and widens, head gap lights 3 px; the tape snaps taut
 //   scope traces          the newest trace is printed onto the tape behind the head (amplitude = sample)
 //   env_l / env_r         PPM bars (48 cells, length = envelope; rms fallback before the bus lands)
 //   env_peak_l / _r       peak cell held; clip_l / clip_r latch lamps
 //   bpm / beat_phase      locked: reels turn one flange window per beat; beat lamp between the counter digits
-//   low_hit (rising)      an EVP take mark is printed on the tape and rides away to the take-up reel
+//   kick fired            an EVP take mark is printed on the tape and rides away to the take-up reel
 //   playing               REC lamp; counter and reels freeze when paused
 // States: DORMANT a neutral lab recorder in base slots; AWAKE accent seeps into the tape and the meter
 // tips; MANIFEST the archetype cap glyph is stamped on each hub and the corner glyph frames the bay;
@@ -40,12 +40,12 @@ constexpr int kTapeTrail = 96;   // recorded points kept on the tape between hea
 struct Mem {
     ElasticClock spin;      // rotor angle (radians)
     int prev_beat;
-    float kick;             // head drop envelope
+    float kick;             // kick pulse this frame (kit::Kick value): head slam
     float tape[kTapeTrail]; // recorded samples, [0] = at the head
     float tape_acc;         // fractional tape advance in samples
-    unsigned char mark[kTapeTrail];   // EVP take marks riding the tape (1 = a low hit was printed here)
-    int hit_on;             // low_hit above threshold last frame (rising edge = a new take mark)
-    int pending_mark;       // a hit landed since the last tape step
+    unsigned char mark[kTapeTrail];   // EVP take marks riding the tape (1 = a kick was printed here)
+    kit::Kick kk;           // discrete kick event from low_hit
+    int pending_mark;       // a kick landed since the last tape step
 };
 static_assert(sizeof(Mem) <= kSceneMemBytes, "EVP RECORDER state exceeds scene memory");
 
@@ -221,12 +221,9 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     const float spin_hold = mu.locked ? 0.6f : 1.6f, spin_hit = mu.locked ? 2.0f : 3.0f;
     m.spin.step(mu.dt, mu.playing, spin_base, spin_hold, mu.hold, spin_hit, mu.hit);
     k.time = m.spin.t;
-    if (mu.dt > 0.0f) m.kick = maxf(mu.hit, m.kick * std::exp(-mu.dt / 0.10f));
-    const int hit_on = mu.hit > kit::kHitOn ? 1 : 0;
-    if (mu.playing && hit_on && !m.hit_on) m.pending_mark = 1;
-    if (mu.playing) m.hit_on = hit_on;
+    m.kick = m.kk.step(mu) * (k.reduced ? 0.4f : 1.0f);   // a seek clears it, a pause holds it
+    if (m.kk.fired) m.pending_mark = 1;
     if (mu.jumped) {   // seek: the tape so far is erased, the reels keep their angle
-        m.kick = 0.0f;
         m.pending_mark = 0;
         for (float& t : m.tape) t = 0.0f;
         std::memset(m.mark, 0, sizeof(m.mark));
@@ -260,7 +257,8 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     const float gy = deck.y + deck.h * 0.86f;
     const float g1x = deck.x + deck.w * 0.33f, g2x = deck.right() - deck.w * 0.33f;
     const float hx = B.cx();
-    const float drop = 4.0f * u * minf(1.0f, m.kick) * enter;
+    // a kick slams the head 10 units down (the tape snaps taut into a V) and springs back
+    const float drop = 10.0f * u * minf(1.0f, m.kick) * enter;
     const float hy = gy + drop;
     const int tslot = k.surge > 0.02f ? k.acc(kAccentHot) : (k.r1 > 0.01f ? k.acc(kAccent) : kSlotInk);
     {
@@ -327,18 +325,25 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     }
     // stepped head block: base, pickup, gap line (hot on the hit)
     {
-        const float w0 = 22.0f * u, h0 = 6.0f * u, w1 = 10.0f * u, h1 = 7.0f * u;
+        const float w0 = 22.0f * u * (1.0f + 0.5f * minf(1.0f, m.kick)), h0 = 6.0f * u, w1 = 10.0f * u, h1 = 7.0f * u;
         k.color(dl, kSlotScreen, 1.0f);
         dl.rect(hx - 0.5f * w0, hy + 2.0f * u, w0, h0);
         k.color(dl, kSlotInkDim, 1.0f);
         dl.rect_stroke(hx - 0.5f * w0, hy + 2.0f * u, w0, h0, hair);
         dl.rect_stroke(hx - 0.5f * w1, hy - 5.0f * u, w1, h1, hair);
-        const bool hot = mu.hit > kit::kHitOn;
+        const bool hot = m.kick > 0.15f;
         k.color(dl, hot ? (k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotWarn) : kSlotInkDim, hot ? 1.0f : 0.6f);
-        dl.rect(hx - 0.5f * w1 + hair, hy + 1.0f * u, w1 - 2.0f * hair, maxf(hair, kit::snap((hot ? 2.0f : 1.0f) * u, hair)));
+        dl.rect(hx - 0.5f * w1 + hair, hy + 1.0f * u, w1 - 2.0f * hair, maxf(hair, kit::snap((hot ? 3.0f : 1.0f) * u, hair)));
     }
     draw_reel(dl, k, f, left, Rmax, m.spin.t, hair, u);
     draw_reel(dl, k, f, right, Rmax, m.spin.t, hair, u);
+    // a kick knocks a ring off each spool: 3 px at the flange, thinning as it leaves (at most 8 units out)
+    if (m.kick > 0.05f && m.kk.amp > 0.0f) {
+        const float kt = clamp01(1.0f - m.kick / (m.kk.amp * (k.reduced ? 0.4f : 1.0f)));
+        k.color(dl, k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk, 0.9f * m.kick);
+        for (const Reel* r : {&left, &right})
+            dl.arc(r->cx, r->cy, r->r + 2.0f * u + 6.0f * u * kt, 0.0f, kTau, maxf(hair, kit::snap(3.0f * u * m.kick, hair)));
+    }
 
     // ---- VFD timecode window between the reels
     {
@@ -372,7 +377,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         for (int i = 0; i < 4; ++i) shapes::seven_seg(dl, dx[i], dy, dw, dh, t, dv[i], true);
         // beat lamp between the digit pairs: lit for the first quarter of each beat once the tempo is
         // locked (on the hit before that), dark when not playing
-        const bool on = mu.playing && (mu.locked ? mu.beat_phase < 0.25f : mu.hit > kit::kHitOn);
+        const bool on = mu.playing && (mu.locked ? mu.beat_phase < 0.25f : m.kick > 0.15f);
         k.color(dl, on ? seg : kSlotGrid, 1.0f);
         const float cx = dx[1] + dw + 0.5f * colon, bs = 2.0f * t;
         dl.rect(cx - 0.5f * bs, dy + 0.5f * (dh - bs), bs, bs);
@@ -390,7 +395,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
             r.t.append(" BPM ");
         }
         r.t.append("SYNC");
-        k.color(dl, mu.hit > kit::kHitOn ? kSlotHud : kSlotHudDim, 1.0f);
+        k.color(dl, m.kick > 0.15f ? kSlotHud : kSlotHudDim, 1.0f);
         pixel_font::draw(dl, vfd.right() - 6.0f * u, sy, px, r.str(), kAlignRight, 1.0f, f.text_sink);
     }
 

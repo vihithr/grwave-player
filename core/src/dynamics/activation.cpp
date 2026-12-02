@@ -20,6 +20,9 @@ void Activation::reset() {
     energy_avg_ = 0.0f;
     avg_init_ = false;
     sig_t_ = 0.0f;
+    low_s_ = low_min_ = 0.0f;
+    low_init_ = false;
+    drop_ = false;
     hi_avg_ = 0.0f;
     hi_init_ = false;
     onset_base_ = 0.0f;
@@ -78,6 +81,15 @@ void Activation::update_signals(const float* bands, const float* levels, float d
     onset_base_ += (low - onset_base_) * follow_alpha(dt, p.onset_base_s);
     onset_mean_ += (rise - onset_mean_) * follow_alpha(dt, mean_tau);
     const float onset = clampf(rise / maxf(onset_mean_, p.onset_floor), 0.0f, 10.0f);
+    // Drop: the smoothed low band climbs well above its own recent minimum (a breakdown ends, the bass returns)
+    // while a low onset lands. Works on brickwalled masters where loudness never moves.
+    if (playing) {
+        if (!low_init_) { low_s_ = low_min_ = low; low_init_ = true; }
+        low_s_ += (low - low_s_) * follow_alpha(dt, 0.4f);
+        if (low_s_ < low_min_) low_min_ = low_s_;
+        else low_min_ += (low_s_ - low_min_) * follow_alpha(dt, p.drop_tau_s);
+    }
+    drop_ = playing && onset > p.drop_onset && (low_s_ - low_min_) > p.drop_rise;
 
     const float sum = lv_l + lv_r;
     const float width = sum > 1e-4f ? clamp01(std::fabs(lv_l - lv_r) / sum) : 0.0f;
@@ -149,11 +161,11 @@ void Activation::update_machine(float dt, bool playing, bool reduced_motion, con
     } else {
         if (a_ > p.climax_level && sig_t_ >= p.warmup_s) climax_ += dt;
         else climax_ = maxf(0.0f, climax_ - 2.0f * dt);
-        if (!reduced_motion && playing && base_ == kManifest && dwell_ >= p.possess_after_manifest_s && cooldown_ <= 0.0f &&
-            sig_t_ >= p.warmup_s) {
-            const bool surge = out_.onset > p.surge_onset && a_ > p.surge_level;
-            const bool climax = climax_ >= p.climax_hold_s;
-            if (surge || climax) {
+        if (!reduced_motion && playing && base_ >= kAwake && cooldown_ <= 0.0f && sig_t_ >= p.warmup_s) {
+            const bool in_manifest = base_ == kManifest && dwell_ >= p.possess_after_manifest_s;
+            const bool surge = in_manifest && out_.onset > p.surge_onset && a_ > p.surge_level;
+            const bool climax = in_manifest && climax_ >= p.climax_hold_s;
+            if (surge || climax || drop_) {
                 burst_ = true;
                 burst_t_ = 0.0f;
                 climax_ = 0.0f;

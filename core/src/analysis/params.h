@@ -39,6 +39,11 @@ struct ActivationParams {
     float w_lift = 0.30f;
     float warmup_s = 10.0f;          // seconds of signal before POSSESSED may start and the drive is uncapped
     float warm_cap = 0.62f;          // drive cap at the start of the warm-up (MANIFEST still reachable)
+    // Drop route to POSSESSED (works from AWAKE or MANIFEST): the smoothed low band is drop_rise above its own
+    // minimum over the last ~drop_tau_s while a low onset above drop_onset lands.
+    float drop_rise = 0.30f;
+    float drop_onset = 1.5f;
+    float drop_tau_s = 5.0f;
     float onset_norm = 3.0f;
 
     // energy_n = energy_abs_mix * map(energy) + (1 - energy_abs_mix) * relative loudness.

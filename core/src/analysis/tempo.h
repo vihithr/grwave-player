@@ -27,7 +27,9 @@ public:
 
     // onset: 0..1 beat-position strength. accent: 0..1 low-end weight, used to find the bar's first beat.
     // While !playing nothing advances: the grid, the ring and the outputs are held (resume continues in phase).
-    void step(float dt, bool playing, float onset, float accent);
+    // audible: false near silence. A lock coasts through up to 8 bars of audible low-confidence material
+    // (a breakdown) but is released after 2 s of silence.
+    void step(float dt, bool playing, float onset, float accent, bool audible = true);
 
     const TempoOut& out() const { return out_; }
 
@@ -61,6 +63,8 @@ private:
     float other_lag_ = 0.0f;
     float conf_s_ = 0.0f;
     float weak_s_ = 0.0f;
+    float solid_s_ = 0.0f;   // seconds of confident tracking since the lock
+    bool audible_ = true;
     bool locked_ = false;
     float period_ = 50.0f;   // hops per beat
     float phase_ = 0.0f;

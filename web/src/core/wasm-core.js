@@ -295,6 +295,17 @@ export class WasmCore {
     return { kind: HIT_KINDS[h[p] | 0] || 'none', index: h[p + 1] | 0, t: h[p + 2] };
   }
 
+  /** Debug: {low_hit, low_hold, env_l, env_r, bpm, bpm_conf, beat_phase, state, reveal, surge}; null when absent. */
+  debugFeatures() {
+    if (typeof this.m._grwave_debug_features !== 'function') return null;
+    const p = this.m._grwave_debug_features(this.ctx) >> 2;
+    const h = this.m.HEAPF32;
+    return {
+      low_hit: h[p], low_hold: h[p + 1], env_l: h[p + 2], env_r: h[p + 3], bpm: h[p + 4],
+      bpm_conf: h[p + 5], beat_phase: h[p + 6], state: h[p + 7], reveal: h[p + 8], surge: h[p + 9],
+    };
+  }
+
   setTrackInfo(title, positionS, durationS) {
     if (title !== this._title) {
       this.m.stringToUTF8(title, this.titlePtr, TITLE_CAP);

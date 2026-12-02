@@ -8,6 +8,7 @@
 #include "analysis/params.h"
 #include "render/theme_slots.h"
 #include "scenes/scene.h"
+#include "scenes/scene_kit.h"
 #include "test.h"
 
 using namespace grwave;
@@ -379,4 +380,32 @@ GW_TEST(evp_take_marks_ride_the_tape_and_a_seek_erases_them) {
     rig.c.dt = 0.0f;
     rig.frame(dl, kSceneEvpRecorder);
     GW_CHECK_MSG(marks() == 0, "%d take marks survived the seek", marks());
+}
+
+// kit::Kick: one event per kick on a dense master whose low_hit never falls to zero, no re-fire while the
+// hit stays high, held through a pause, cleared on a seek.
+GW_TEST(scenes_2c_kick_event_fires_once_per_kick_on_a_dense_master) {
+    kit::Kick kk{};
+    kit::Music m;
+    m.playing = true;
+    m.dt = 1.0f / 60.0f;
+    int fired = 0;
+    for (int i = 0; i < 120; ++i) {   // 2 s at 120 BPM: hit swings 0.55 .. 1.0, never below kKickOn
+        const float ph = std::fmod(static_cast<float>(i) / 60.0f, 0.5f);
+        m.hit = 0.55f + 0.45f * std::exp(-ph / 0.06f);
+        kk.step(m);
+        fired += kk.fired;
+    }
+    GW_CHECK_MSG(fired == 4, "%d kicks fired for 4 beats", fired);
+    m.hit = 0.9f;   // a held hit fires once, then no flicker
+    fired = 0;
+    for (int i = 0; i < 60; ++i) fired += (kk.step(m), kk.fired);
+    GW_CHECK_MSG(fired == 1, "%d fires on a held hit", fired);
+    const float held = kk.value();
+    m.dt = 0.0f;   // paused
+    kk.step(m);
+    GW_CHECK(kk.value() == held);
+    m.jumped = true;   // seek
+    kk.step(m);
+    GW_CHECK(kk.value() == 0.0f && !kk.fired);
 }

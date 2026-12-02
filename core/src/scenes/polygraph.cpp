@@ -69,7 +69,10 @@ struct State {
     int bar_next;
     int prev_beat;
     int locked;
-    float kick;        // pen-carriage kick envelope (low_hit, geometry)
+    float kick;        // kick pulse this frame (kit::Kick value)
+    kit::Kick kk;      // discrete kick event
+    float kickline[kBarLines];   // paper positions where a kick struck the chart
+    int kick_next;
 };
 static_assert(sizeof(State) <= kSceneMemBytes, "POLYGRAPH state exceeds scene memory");
 
@@ -111,6 +114,7 @@ void reset(void* mem) {
     s->last_label = -1.0e6f;
     for (float& t : s->offscale_t) t = 10.0f;
     for (float& b : s->barline) b = -1.0e9f;
+    for (float& b : s->kickline) b = -1.0e9f;
     s->prev_beat = -1;
 }
 
@@ -121,16 +125,21 @@ void clear_paper(State& s) {
     for (float& h : s.hold) h = 0.0f;
     for (Stamp& st : s.stamp) st.live = 0;
     for (float& b : s.barline) b = -1.0e9f;
+    for (float& b : s.kickline) b = -1.0e9f;
     s.last_label = -1.0e6f;
     s.kick = 0.0f;
 }
 
 void advance(State& s, const Frame& fr, const Features& ft, const forms::Look& k, const kit::Music& mu) {
     if (mu.jumped) clear_paper(s);
+    s.kick = s.kk.step(mu);   // before the dt gate: a seek clears it, a pause holds it
     const float dt = mu.dt;
     s.locked = mu.locked ? 1 : 0;
     if (!(dt > 0.0f)) return;
-    s.kick = maxf(mu.hit, s.kick * std::exp(-dt / 0.12f));
+    if (s.kk.fired) {   // the kick strikes the chart: a hot rule across every lane, carried by the paper
+        s.kickline[s.kick_next] = s.paper;
+        s.kick_next = (s.kick_next + 1) % kBarLines;
+    }
     if (mu.locked && mu.downbeat) {   // rule a bar line under the pens
         s.barline[s.bar_next] = s.paper;
         s.barnum[s.bar_next] = mu.bar;
@@ -287,6 +296,26 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         }
     }
 
+    // ---- kick rules: each kick is a hot rule over all four lanes, 3 px at the pens thinning to 1 px
+    // as the paper carries it away; the live kick also throws a band under the pens
+    {
+        const int kslot = k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotWarn;
+        const float span = pen_x - paper.x;
+        for (int i = 0; i < kBarLines; ++i) {
+            const float x = pen_x - (s.paper - s.kickline[i]) * u;
+            if (x <= paper.x + px || x > pen_x) continue;
+            const float t = clamp01((pen_x - x) / maxf(span, 1.0f));
+            const float w = maxf(hair, kit::snap((3.0f - 2.0f * minf(1.0f, 4.0f * t)) * u, hair));
+            k.color(dl, kslot, 0.75f - 0.45f * t);
+            dl.rect(kit::snap(x - 0.5f * w, hair), L.y, w, L.h);
+        }
+        if (s.kick > 0.05f) {
+            const float bw = 30.0f * u * s.kick;
+            k.color(dl, kslot, 0.22f * s.kick);
+            dl.rect(pen_x - bw, L.y, bw, L.h);
+        }
+    }
+
     // ---- MANIFEST+: emblem watermark (field layer, alpha <= 0.22), lit by the spectrum in POSSESSED
     if (k.r2 > 0.01f && k.a->emblem.matrix) {
         const float gs = minf(L.h * 0.9f, (pen_x - paper.x) * 0.5f);
@@ -421,15 +450,16 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         const float ty = yb - v * span;
         const float py = L.y + lane_h * (static_cast<float>(p) + 0.5f);
         const bool off_scale = s.offscale_t[p] < 0.4f;
-        // arm
-        k.color(dl, kSlotInk, 0.9f);
-        dl.line(pivot_x, py, pen_x, ty, maxf(hair, 1.0f * u));
+        // arm: a kick jars the carriage, arms 1 -> 3 px and styli double (pen positions stay the data)
+        const bool jar = s.kick > 0.15f;
+        k.color(dl, jar && k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk, 0.9f);
+        dl.line(pivot_x, py, pen_x, ty, maxf(hair, kit::snap((1.0f + 2.0f * minf(1.0f, s.kick)) * u, hair)));
         const float dx = pivot_x - pen_x, dy = py - ty;
         const float len = maxf(std::sqrt(dx * dx + dy * dy), 1.0f);
         const float cw = 14.0f * u;
         dl.line(pivot_x, py, pivot_x + dx / len * cw, py + dy / len * cw, maxf(hair, 3.0f * u));
         // stylus
-        const float sz = 3.0f * u;
+        const float sz = (3.0f + 3.0f * minf(1.0f, s.kick)) * u;
         const float tri[6] = {pen_x, ty, pen_x + 2.0f * sz, ty - sz, pen_x + 2.0f * sz, ty + sz};
         if (off_scale) {
             dl.set_glow(glow);

@@ -416,6 +416,8 @@ assert.ok(core.drawLength > 2, 'frame works after sample rate change');
   h = core.hitTest((12 + 5) * u, (497 + 5) * u);
   assert.deepEqual([h.kind, h.index], ['track', 0]);
   assert.equal(core.hitTest(480 * u, 200 * u).kind, 'none');
+  const dbg = core.debugFeatures();
+  assert.ok(dbg && Number.isFinite(dbg.env_l) && Number.isFinite(dbg.bpm) && dbg.state >= 0 && dbg.state <= 3, 'debugFeatures');
   // a sample-rate change re-creates the context and re-sends the face data
   core.setSampleRate(48000);
   h = core.hitTest((12 + 5) * u, (497 + 5) * u);

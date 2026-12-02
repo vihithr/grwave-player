@@ -31,7 +31,8 @@ using kit::Line;
 struct Mem {
     ElasticClock clock;   // motion clock (lamp breath, form sway): frozen while not playing
     int prev_beat;
-    float kick;           // bracket kick envelope (geometry), follows low_hit with a short release
+    float kick;           // kick pulse this frame (kit::Kick value): brackets, figure, zero lines, dials
+    kit::Kick kk;         // discrete kick event from low_hit
 };
 static_assert(sizeof(Mem) <= kSceneMemBytes, "telemetry state exceeds scene memory");
 
@@ -151,7 +152,8 @@ void xy_square(const Ctx& x, const forms::Look& k, Rect sq, const ScopeTraces* t
         x.clip(sq);
         float xy[2 * kScopePoints];
         const int ntr = tr->valid < kScopeTrail + 1 ? tr->valid : kScopeTrail + 1;
-        const float s = half * 0.94f * (gain > 0.05f ? gain : 1.0f);
+        // the figure punches outward on a kick (scale, clipped to the square)
+        const float s = half * 0.94f * (gain > 0.05f ? gain : 1.0f) * (1.0f + 0.22f * kick);
         const float glow = 0.3f * k.r2 + 0.6f * k.surge;
         for (int t = ntr - 1; t >= 0; --t) {
             const float* L = tr->points[t][0];
@@ -172,11 +174,12 @@ void xy_square(const Ctx& x, const forms::Look& k, Rect sq, const ScopeTraces* t
     // frame + corner brackets that jump outward on the low hit
     k.color(dl, kSlotInkDim, 0.7f);
     dl.rect_stroke(sq.x, sq.y, sq.w, sq.h, hair);
-    const float off = x.snap((2.0f + 6.0f * kick) * u);
+    // the brackets jump out on a kick, at most 9 units: the square sits 10 units inside the window
+    const float off = x.snap((2.0f + 7.0f * minf(1.0f, kick)) * u);
     const Rect br{sq.x - off, sq.y - off, sq.w + 2.0f * off, sq.h + 2.0f * off};
     const int bslot = k.r1 > 0.01f ? k.acc(kick > kit::kHitOn ? kAccentHot : kAccent) : kSlotInk;
     k.color(dl, bslot, 0.6f + 0.4f * minf(1.0f, kick * 3.0f));
-    const float bw = kick > kit::kHitOn ? maxf(hair * 2.0f, x.snap(2.0f * u)) : hair;
+    const float bw = kick > 0.15f ? maxf(hair * 2.0f, x.snap(3.0f * u * minf(1.0f, kick + 0.3f))) : hair;
     for (int cn : {shapes::kTL, shapes::kTR, shapes::kBR, shapes::kBL}) shapes::bracket(dl, br, cn, 10.0f * u, bw);
 }
 
@@ -202,8 +205,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     const Features& ft = f.feat ? *f.feat : kNone;
     const kit::Music mu = kit::read(f, c.dt, &m.prev_beat);
     m.clock.step(mu.dt, mu.playing, 1.0f, 0.6f, mu.hold, 1.2f, mu.hit);
-    if (mu.dt > 0.0f) m.kick = maxf(mu.hit, m.kick * std::exp(-mu.dt / 0.14f));
-    if (mu.jumped) m.kick = 0.0f;
+    m.kick = (c.look.reduced ? 0.5f : 1.0f) * m.kk.step(mu);
     forms::Look k = c.look;
     k.time = m.clock.t;   // shared forms sway on the scene clock: frozen on pause
     const Ctx x{dl, f, c, u, hair, px};
@@ -238,9 +240,9 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         }
         scope_graticule(x, pl, mu.hold);
         // zero lines of both channels step 1 -> 3 px on the low hit
-        const float zw = kit::kick_width(mu.hit, hair, u);
+        const float zw = kit::kick_width(m.kick > 0.15f ? 1.0f : 0.0f, hair, u);
         k.color(dl, kSlotInkDim, 0.6f);
-        if (mu.hit > kit::kHitOn && k.r1 > 0.01f) k.color(dl, k.acc(kAccentHot), 0.8f);
+        if (m.kick > 0.15f && k.r1 > 0.01f) k.color(dl, k.acc(kAccentHot), 0.8f);
         dl.rect(pl.x, x.snap(pl.y + pl.h * 0.25f) - 0.5f * zw, pl.w, zw);
         dl.rect(pl.x, x.snap(pl.y + pl.h * 0.75f) - 0.5f * zw, pl.w, zw);
         if (f.scope) forms::scope(dl, k, pl, *f.scope);
@@ -258,7 +260,9 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     // ---- L/R dials with clip latches
     if (L.dials) {
         for (int ch = 0; ch < 2; ++ch) {
-            const Rect d = L.dial[ch];
+            // the dials flinch on a kick: they shrink 6 units into their cell and spring back to rest
+            const float in = 6.0f * u * minf(1.0f, m.kick);
+            const Rect d{L.dial[ch].x + in, L.dial[ch].y + in, L.dial[ch].w - 2.0f * in, L.dial[ch].h - 2.0f * in};
             forms::dial(dl, k, d, f.levels[ch], f.levels[2 + ch], ch, f.level_db_floor);
             clip_lamp(x, k, d.right() - 4.0f * u, d.y, ch == 0 ? ft.clip_l : ft.clip_r);
         }

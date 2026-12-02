@@ -135,10 +135,12 @@ if(GRWAVE_BUILD_TESTS)
     features2c_loudness_xy_gain_and_phrase_lift
     features2c_lu_short_is_cleared_on_reset_and_ignores_a_stale_window
     activation_warm_up_blocks_possessed_and_caps_the_drive
+    activation_drop_after_a_breakdown_can_possess_a_brickwalled_master
     stable_lock_dwells_switches_on_margin_and_smooths
     tempo_click_trains_128_and_88_lock_and_phase
     tempo_downbeat_follows_the_accented_beat
     tempo_silence_noise_and_pause_do_not_lock_or_drift
+    tempo_coasts_through_a_breakdown_and_stays_in_phase
   )
   foreach(t IN LISTS GRWAVE_TEST_NAMES)
     add_test(NAME ${t} COMMAND grwave_tests ${t})

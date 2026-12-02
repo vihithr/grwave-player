@@ -429,7 +429,7 @@ void FeatureExtractor::step(const float* bands, const float* levels, const float
     o.tail = clamp_(since_hit_ / kTailS, 0.0f, 1.0f);
 
     // ---- tempo: onset strength from the low hit and the spectral flux, accent from the low hit
-    tempo_.step(dt, playing, clamp_(0.7f * hit_tempo + 0.3f * flux_t, 0.0f, 1.0f), hit_tempo);
+    tempo_.step(dt, playing, clamp_(0.7f * hit_tempo + 0.3f * flux_t, 0.0f, 1.0f), hit_tempo, o.quiet_s < 1.0f);
     const TempoOut& t = tempo_.out();
     o.bpm = t.bpm;
     o.bpm_conf = t.conf;

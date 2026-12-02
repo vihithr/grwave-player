@@ -57,6 +57,7 @@ struct State {
     float gait;          // shared gait phase when locked: footfalls land on the beat (|sin| = 0)
     int prev_beat;
     int locked;
+    kit::Kick kk;        // discrete kick event: the whole parade hops, the horizon buckles
 };
 static_assert(sizeof(State) <= kSceneMemBytes, "PROCESSION state exceeds scene memory");
 
@@ -403,12 +404,13 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     const float body_w_u = B.w / u;
     const kit::Music mu = kit::read(fr, c.dt, &s.prev_beat);
     advance(s, fr, ft, mu, body_w_u);
+    const float kick = s.kk.step(mu) * (fr.reduced_motion ? 0.4f : 1.0f);
+    const float kick_s = maxf(0.0f, kit::shock(s.kk)) * (fr.reduced_motion ? 0.4f : 1.0f);
     k.time = s.t;   // shared forms (rail sway) on the scene clock: frozen on pause
 
     const float enter = smooth01(c.cut_t);
     const float glow = 0.3f * k.r2 + 0.7f * k.surge;
     const float hz = B.y + 0.74f * B.h;
-    const Ctx cx{dl, fr, k, u, hz, glow, unit(ft.high), B.x};
     const float hair = k.hair;
 
     // ---- the backlit screen (AWAKE and up). It opens taller with each state.
@@ -458,11 +460,12 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     // ---- horizon: one line, a ruler beneath it (clinical), accent seeping in
     {
         const float half = 0.5f * B.w * smooth01(minf(1.0f, c.cut_t * 1.6f));
-        const float hw = kit::kick_width(mu.hit, hair, u);   // the horizon steps 1 -> 3 px on a low hit
+        const float hw = kick > 0.08f ? maxf(2.0f * hair, kit::snap((1.0f + 4.0f * kick) * u, hair))
+                                      : kit::kick_width(0.0f, hair, u);   // the horizon slams 1 -> 5 px on a kick
         k.color(dl, kSlotInkDim, 0.85f);
         dl.rect(B.cx() - half, kit::snap(hz - 0.5f * hw, hair), 2.0f * half, hw);
         if (k.r1 > 0.01f) {
-            k.color(dl, k.acc(mu.hit > kit::kHitOn ? kAccentHot : kAccent), 0.8f * k.r1);
+            k.color(dl, k.acc(kick > 0.08f ? kAccentHot : kAccent), 0.8f * k.r1);
             dl.rect(B.cx() - half, kit::snap(hz - 0.5f * hw, hair), 2.0f * half, hw);
         }
         const float pitch = 12.0f * u;
@@ -471,11 +474,24 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
             k.color(dl, kSlotInkDim, 0.5f);
             shapes::tick_scale(dl, B.cx() - half, hz, static_cast<float>(n) * pitch, false, n, 10, 2.5f * u, 6.0f * u, 1, hair);
         }
-        // two flat ground layers
+        // two ground layers, flat at rest; a kick stamps them down into a wide V under the parade (shock)
         k.color(dl, kSlotGrid, 0.9f);
         const float g1 = hz + 0.09f * B.h;
-        dl.line(B.x, g1, B.right(), g1, hair);
-        dl.line(B.x, hz + 0.17f * B.h, B.right(), hz + 0.17f * B.h, hair);
+        if (kick_s > 0.02f) {
+            const float vw = 0.28f * B.w;
+            for (int layer = 0; layer < 2; ++layer) {
+                const float gy = layer ? hz + 0.17f * B.h : g1;
+                const float dip = (layer ? 0.035f : 0.06f) * B.h * kick_s;
+                const float gxy[8] = {B.x, gy, B.cx() - vw, gy, B.cx(), gy + dip, B.cx() + vw, gy};
+                const float gxy2[4] = {B.cx() + vw, gy, B.right(), gy};
+                if (k.r1 > 0.01f) k.color(dl, k.acc(kAccentHot), 0.35f + 0.5f * kick);
+                dl.polyline(maxf(hair, kit::snap((layer ? 1.0f : 2.0f) * u * kick, hair)), 4, gxy);
+                dl.polyline(hair, 2, gxy2);
+            }
+        } else {
+            dl.line(B.x, g1, B.right(), g1, hair);
+            dl.line(B.x, hz + 0.17f * B.h, B.right(), hz + 0.17f * B.h, hair);
+        }
         // the beat grid: one footfall mark per beat on the first layer, travelling with the parade;
         // a downbeat mark stands taller (the bar)
         float beat_xy[4 * kMarks], bar_xy[4 * kMarks];
@@ -517,8 +533,11 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         if (edge <= 0.01f) continue;
         ++marchers;
         const float a_marker = (1.0f - k.r2) * edge;
+        // kick: every figure hops (overshoot and land), the leaders a little later than the tail
+        const float hop = kick_s * (6.0f * u + 0.08f * H) * (0.8f + 0.4f * f.seed);
+        const Ctx cf{dl, fr, k, u, hz - hop, glow, unit(ft.high), B.x};
         if (a_marker > 0.01f) {
-            marker(cx, f, fx, H, a_marker, k.r1);
+            marker(cf, f, fx, H, a_marker, k.r1);
             if (k.r1 < 0.6f) {
                 Line id;
                 id.t.append_uint(static_cast<unsigned>(f.id), 2);
@@ -528,9 +547,9 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         }
         if (k.r2 > 0.01f) {
             const float lift = fr.reduced_motion ? 0.0f : k.surge * (0.08f + 0.1f * f.seed) * H;
-            const float fy = hz + bob(k.a->bar, f.phase, H, fr.reduced_motion) - lift;
-            const Pose p = spirit(cx, f, fx, fy, H, k.r2 * edge);
-            lantern(cx, f, p, H, k.r2 * edge, edge > 0.9f ? &spark[0] : nullptr, &spark_n);
+            const float fy = hz - hop + bob(k.a->bar, f.phase, H, fr.reduced_motion) - lift;
+            const Pose p = spirit(cf, f, fx, fy, H, k.r2 * edge);
+            lantern(cf, f, p, H, k.r2 * edge, edge > 0.9f ? &spark[0] : nullptr, &spark_n);
         }
     }
 

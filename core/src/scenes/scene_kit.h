@@ -74,6 +74,63 @@ inline float kick_width(float hit, float hair, float u) {
     return hit > kHitOn ? maxf(base * 2.0f, snap(3.0f * u * minf(1.0f, 0.5f + hit), hair)) : base;
 }
 
+// A kick as one discrete event (P-C3): low_hit is already normalised per track by the extractor, so a
+// kick fires on its rising edge through kKickOn and re-arms only after the hit has fallen to 60 % of its
+// peak since the last fire; a re-armed kick then has to rise kKickRise out of its valley (a dense master
+// that never drops to zero still fires once per kick, and a continuously high hit does not flicker). The pulse jumps to the full amount and decays with
+// kKickTau; scenes turn it into geometry (scale, offset, thickness). Frozen while not playing (dt 0),
+// cleared on a seek. Zero-initialised memory is a valid, quiet state.
+// Measured on a very compressed EDM master: low_hit kicks peak at 0.2 .. 0.4 and rise 0.15 .. 0.3 out of
+// a 0.05 .. 0.1 valley, so the trigger is the rise, with a low floor.
+constexpr float kKickOn = 0.15f;
+constexpr float kKickTau = 0.15f;   // s
+constexpr float kKickGap = 0.12f;   // s, at most ~8 kicks per second
+constexpr float kKickRise = 0.10f;  // a kick fires only after rising this far out of its valley
+
+struct Kick {
+    float amp;     // strength of the last fire 0..1
+    float age;     // seconds since it fired
+    float top;     // latched: highest low_hit since it fired; re-armed: lowest since (the valley)
+    int latched;   // 1 until the hit falls back
+    int fired;     // 1 on the frame it fired
+
+    float step(const Music& m) {
+        fired = 0;
+        if (m.jumped) {
+            amp = age = top = 0.0f;
+            latched = 0;
+        }
+        if (m.dt > 0.0f) {
+            age += m.dt;
+            if (latched) {
+                top = maxf(top, m.hit);
+                if (m.hit < 0.6f * top) {
+                    latched = 0;
+                    top = m.hit;   // from here `top` is the valley the next kick has to rise out of
+                }
+            } else {
+                top = minf(top, m.hit);
+            }
+            if (!latched && m.hit > kKickOn && m.hit > top + kKickRise && (amp <= 0.0f || age > kKickGap)) {
+                amp = minf(1.0f, 0.6f + 1.0f * m.hit);   // 0.8 .. 1.0 for real kicks: a kick is an event
+                age = 0.0f;
+                top = m.hit;
+                latched = 1;
+                fired = 1;
+            }
+        }
+        return value();
+    }
+    float value() const { return amp > 0.0f ? amp * std::exp(-age / kKickTau) : 0.0f; }
+};
+
+// A shock that overshoots and settles (0 -> 1 -> ~-0.15 -> 0) for positions; v = Kick::value() / amp.
+inline float shock(const Kick& k) {
+    if (!(k.amp > 0.0f)) return 0.0f;
+    const float t = k.age / kKickTau;
+    return k.amp * std::exp(-t) * std::cos(1.1f * t);
+}
+
 struct Line {
     char buf[96];
     TextBuf t{buf, 95, 0};

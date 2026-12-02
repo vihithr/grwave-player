@@ -53,6 +53,7 @@ struct State {
     int prev_beat;
     int locked;
     float prev_hit;
+    kit::Kick kk;   // discrete kick event: the disc punches out, a shock ring leaves the centre
     float last_ping;
 };
 static_assert(sizeof(State) <= kSceneMemBytes, "EMF SWEEP state exceeds scene memory");
@@ -156,6 +157,8 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     if (!(B.w > 8.0f && B.h > 8.0f) || !k.a) return;
     const kit::Music mu = kit::read(fr, c.dt, &s.prev_beat);
     advance(s, fr, ft, mu);
+    const float kred = fr.reduced_motion ? 0.4f : 1.0f;
+    const float kick = s.kk.step(mu) * kred;
 
     const float hair = k.hair;
     const float glow = 0.3f * k.r2 + 0.7f * k.surge;
@@ -181,8 +184,14 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     for (int i = 1; i <= 3; ++i) dl.arc(cx, cy, R * 0.25f * static_cast<float>(i), 0.0f, kTau, hair);
     dl.line(cx - R, cy, cx + R, cy, hair);
     dl.line(cx, cy - R, cx, cy + R, hair);
-    k.color(dl, kSlotInkDim, 0.8f);
-    dl.arc(cx, cy, R, 0.0f, kTau, maxf(lw, kit::kick_width(unit(ft.low_hit), hair, u)));   // rim kicks 1 -> 3 px
+    // rim slams 1 -> 4 px on a kick; a shock ring runs from the centre out to the rim as the kick decays
+    k.color(dl, kick > 0.08f && k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInkDim, kick > 0.08f ? 1.0f : 0.8f);
+    dl.arc(cx, cy, R, 0.0f, kTau, maxf(lw, kick > 0.08f ? kit::snap((1.0f + 3.0f * kick) * u, hair) : lw));
+    if (kick > 0.04f) {
+        const float t = 1.0f - kick / maxf(s.kk.amp * kred, 1e-3f);
+        k.color(dl, k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk, 0.8f * kick);
+        dl.arc(cx, cy, R * (0.12f + 0.88f * t), 0.0f, kTau, maxf(hair, kit::snap(2.5f * u * kick, hair)));
+    }
     // range labels: ring = band value 0.25 / 0.50 / 0.75
     k.color(dl, kSlotHudDim, 0.8f);
     for (int i = 1; i <= 3; ++i) {

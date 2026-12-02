@@ -99,6 +99,7 @@ struct grwave_ctx {
     int pl_page = 0;
     int lost_current = -1;        // playlist index of the track SIGNAL LOST names
     float hit_abi[3] = {0, -1, 0};
+    float debug_abi[10] = {};   // grwave_debug_features()
 
     grwave::face::Data face_data() const {
         grwave::face::Data d;

@@ -9,8 +9,10 @@
 //   low         depth breathes: spacing of the receding frames behind the opening
 //   flux        speed of the motes flowing out through the opening
 //   surge       POSSESSED: the opening floods with light, beams leave through the door gap
-//   Phase 2c:   the whole structure breathes with low_hold (scale 0.94 .. 1.0), a light burst of rays
-//               through the opening on low_hit (ray length = the kick), motes surge on the hit; pause
+//   Phase 2c:   the whole structure breathes with low_hold (scale 0.94 .. 1.0). A kick (kit::Kick on
+//               low_hit) jolts it to full size, pulls the depth frames deeper, drops a hot 3 px copy
+//               of the opening into the depth and bursts rays through it (ray length = the kick);
+//               motes surge on the hit; pause
 //               freezes motes and sway, seek drops the motes.
 // The structure comes from archetype data (field form, corner glyph, rail form, palette):
 // alchemy circle, arch of flags, seal frame, torii. DORMANT shows a neutral lab portal.
@@ -51,6 +53,7 @@ struct Mem {
     Mote motes[kMotes];
     ElasticClock clock;
     int prev_beat;
+    kit::Kick kk;   // discrete kick event: the gate jolts, a hot frame drops into the depth, rays burst
 };
 static_assert(sizeof(Mem) <= kSceneMemBytes, "gate state exceeds scene memory");
 
@@ -63,6 +66,7 @@ void reset(void* mem) {
     for (Mote& o : m->motes) o = Mote{0.0f, -1.0f, 0.0f};
     m->clock.reset();
     m->prev_beat = -1;
+    m->kk = kit::Kick{};
 }
 
 float rnd(Mem& m) {
@@ -431,11 +435,14 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     k.time = m.clock.t;
     m.clock.step(mu.dt, mu.playing, 1.0f, 0.6f, mu.hold, 1.5f, mu.hit);
     step(m, ft, k, f.energy, mu.dt, mu.hit);
+    const float kick = m.kk.step(mu) * (k.reduced ? 0.4f : 1.0f);
+    const float kt = m.kk.amp > 0.0f ? clamp01(1.0f - kick / maxf(1e-3f, m.kk.amp * (k.reduced ? 0.4f : 1.0f))) : 1.0f;
 
     const int form = k.a->field;
     Geo g;
-    // the gate breathes: held low end and kicks scale the whole structure (fits the body at 1.0)
-    const float breath = k.reduced ? 1.0f : 0.94f + 0.04f * mu.hold + 0.02f * mu.hit;
+    // the gate breathes with the held low end; a kick jolts it to full size and lets it settle
+    // (fits the body at 1.0)
+    const float breath = k.reduced ? 1.0f : minf(1.0f, 0.94f + 0.04f * mu.hold + 0.04f * maxf(0.0f, kit::shock(m.kk)));
     g.S = minf(body.w / kFitW, body.h / kFitH) * breath;
     g.cx = body.cx();
     {   // centre the structure (rays, corner glyphs and rail included) vertically in the body
@@ -455,7 +462,8 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
 
     // ---- depth: receding copies of the opening; spacing breathes with the low end
     const float layers = 2.0f + k.r1 + 2.0f * k.r2 + 2.0f * k.surge;
-    const float q = 0.80f - 0.16f * m.low;
+    // a kick pulls the receding copies deeper (the tunnel lurches), then they spring back
+    const float q = 0.80f - 0.16f * m.low - 0.12f * kick;
     float sc = 1.0f;
     for (int i = 1; i <= 7 && static_cast<float>(i) < layers + 1.0f; ++i) {
         sc *= q;
@@ -487,12 +495,24 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         k.color(dl, kSlotFlash, 0.14f * k.flash);
         dl.rect(g.X(-half), g.Y(-kH), 2.0f * half * g.S, 2.0f * kH * g.S);
     }
-    // ---- low_hit: a light burst through the opening, ray length = the kick (geometry, not a wash)
-    if (mu.hit > kit::kHitOn && !k.reduced) {
-        const float len = 40.0f + 150.0f * mu.hit;
+    // ---- kick: a hot copy of the opening drops from the frame into the depth, 3 px thinning to 1
+    if (kick > 0.04f) {
+        const int slot = k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk;
+        k.color(dl, slot, 0.9f * kick);
+        const float w = maxf(k.hair, kit::snap(3.0f * g.S * kick, k.hair));
+        if (k.r1 > 0.01f) {
+            stroke_contour(dl, g, cont, cn, 1.0f - 0.6f * kt, w);
+        } else {
+            float nc[8];
+            stroke_contour(dl, g, nc, contour(-1, nc), 1.0f - 0.6f * kt, w);
+        }
+    }
+    // ---- kick: a light burst through the opening, ray length = the kick (geometry, not a wash)
+    if (kick > 0.04f && !k.reduced) {
+        const float len = 40.0f + 160.0f * kick;
         const int slot = k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk;
         dl.set_glow(0.4f * k.r2 + 0.6f * k.surge);
-        k.color(dl, slot, 0.25f + 0.6f * mu.hit);
+        k.color(dl, slot, 0.25f + 0.6f * kick);
         for (int i = 0; i < 24; ++i) {
             const float a = kTau * (static_cast<float>(i) + 0.5f) / 24.0f;
             const float r0 = 18.0f, r1 = minf(len, (i % 2 ? 0.7f : 1.0f) * len);
