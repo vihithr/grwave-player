@@ -22,9 +22,11 @@ console react in real time:
 - **Live waveform scope** with phosphor afterglow
 - Full transport: play, pause, stop, seek, volume, playlist, next / previous
 
-Planned: **15 visual layouts** and **5 haunted retro themes**
-(Phosphor Crypt, Pumpkin Tube, Ectoplasm Lab, Blood Moon VU, Bone Ivory),
-plus an English / 中文 UI toggle.
+Planned: a **Costume Contest** visual system. The console starts as a cold telemetry
+instrument and, driven by the music, transforms through four states
+(`DORMANT → AWAKE → MANIFEST → POSSESSED`) into one of four cultural "costumes"
+(Western Halloween, Día de los Muertos, Chinese folk ghost lore, Japanese yokai) that take
+turns on stage. Later: up to 15 layouts and an English / 中文 UI toggle.
 
 ### How it works
 
@@ -92,7 +94,9 @@ GRʷAVE Player（Grave + Wave）是一款"幽灵附身的复古模拟音频设�
 - **左右声道独立电平表**（VU 表动态）
 - **实时波形示波器**，带荧光余辉
 
-规划中：**15 种可视化布局**、**5 套万圣节复古主题**，以及中英文界面切换。
+规划中：**变装大赛视觉系统**。控制台平时是一台冷静的遥测仪器，随音乐经过四个状态
+（`DORMANT → AWAKE → MANIFEST → POSSESSED`）变装成四种文化"参赛者"之一
+（西方万圣节、墨西哥亡灵节、中国民俗志怪、日本百鬼夜行），并轮番登台。之后再做最多 15 种布局和中英文界面切换。
 
 ### 架构简述
 

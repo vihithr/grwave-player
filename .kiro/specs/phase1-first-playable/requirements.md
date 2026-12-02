@@ -34,7 +34,7 @@ Then they can drop in their own files.
 
 ## R4 Console UI
 
-- R4.1 The whole UI SHALL read as one piece of retro hardware (see visual-direction steering).
+- R4.1 The whole UI SHALL read as one piece of retro hardware (see visual-design steering).
 - R4.2 Controls SHALL be real `<button>`/`<input>` elements with `aria-label`s, styled as hardware.
 - R4.3 Keyboard: Space play/pause, ←/→ seek ±5 s, ↑/↓ volume ±5 %, N next, P previous, S stop, M mute.
 - R4.4 The canvas SHALL be crisp on HiDPI (devicePixelRatio aware) and resize with the window.

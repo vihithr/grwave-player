@@ -14,8 +14,13 @@ inclusion: always
                          ▼                               │
             ┌──────────────────── Core (C++) ────────────┴─────────┐
             │ FFT → 43 bands │ levels │ waveform │ dynamics │ layout │
+            │ activation (state machine) │ contest director │ archetypes│
             └──────────────────────────────────────────────────────┘
 ```
+
+- **Activation** and **Contest Director** are separate core modules. Activation reads analysis
+  output only; the Director picks the archetype and never touches activation. Layout modules
+  read both through `Frame`. Archetypes are data tables drawn by shared routines.
 
 - **Core never touches audio devices, files, DOM, Win32, or the clock.** It is a pure
   function of (PCM window, dt, params, viewport) → draw list. This makes it testable natively.
@@ -26,7 +31,7 @@ inclusion: always
 ```
 core/            C++ library, no platform headers
   include/grwave/  public API (C ABI facade in grwave.h)
-  src/             analysis/, dynamics/, layouts/, render/
+  src/             analysis/, dynamics/ (incl. activation), costumes/, layouts/, render/
   tests/           native unit tests (no Emscripten needed)
 web/             browser host (vanilla JS/TS + Canvas 2D, Vite or plain static)
   src/audio/       Web Audio graph, file import, demo track synthesis
@@ -56,8 +61,10 @@ scripts/         dev checks and build helpers
 - Host writes PCM into core-owned buffers obtained via `grwave_input_buffer(channel)`; zero-copy.
 - Core emits a **draw list**: a flat `float32` buffer of `[opcode, argc, args…]` records plus a
   separate UTF-8 string table for text. Versioned with `GRWAVE_DRAWLIST_VERSION`.
-- Initial opcodes: `CLEAR, RECT, RECT_STROKE, LINE, POLYLINE, ARC, TEXT, SET_COLOR, SET_GLOW, SET_ALPHA`.
-  Colors are theme slot indices, not RGB — the host resolves them from the active theme.
+- Opcodes v1.0: `CLEAR, SET_COLOR, SET_GLOW, RECT, RECT_STROKE, ROUND_RECT, LINE, POLYLINE, ARC,
+  TEXT, LINEAR_GRADIENT_RECT`. v1.1 (Phase 2) adds `POLYGON, DOTS, CLIP_RECT, CLIP_RESET`.
+  Colors are palette slot indices, not RGB — the host resolves them: base slots are shared by all
+  archetypes, each archetype owns a block of accent slots.
 - Adding an opcode = bump minor version; changing an opcode's args = bump major version.
 - Unknown opcodes are skipped using `argc`, never crash the painter.
 
