@@ -28,7 +28,7 @@ states:
 | `DORMANT` | A clean lab instrument. Neutral palette, no cultural motif. |
 | `AWAKE` | Something noticed you. Faint archetype marks appear and the accent colour seeps into the ticks. |
 | `MANIFEST` | The costume is on. Rails, corners, wings and cap glyphs take the archetype's forms. |
-| `POSSESSED` | A short, event-only peak (a drop, a surge or a climax). It always decays and is followed by a cooldown. |
+| `POSSESSED` | The costume takes over. Entered on a drop, a surge or a climax, it holds through the song's loudest section (up to 20 s), then decays to `MANIFEST` with a cooldown. It stays under a quarter of any track. |
 
 Four archetypes ("contestants") take the stage. Each is one cultural symbol language drawn by
 code, with its own emblem, wing form, rails, corners and palette:
@@ -172,7 +172,7 @@ Web Audio graph ──PCM (L/R)──▶ C++ core (WASM) ──draw list──�
 - **Reduced motion:** the page follows `prefers-reduced-motion`. The core then holds the activation state below `POSSESSED`, draws no flashes, static glyphs and shorter archetype transitions.
 - **Keyboard:** every transport, archetype, scene, contest and playlist action has a key (table above). Buttons have `aria-label`s and pressed states, the canvas is focusable and has a descriptive label, and the seek and volume sliders expose value text.
 - **Screen readers:** archetype, state and contest changes are announced through a polite live region, at most one announcement every two seconds.
-- **Flash budget:** at most one full-face flash per `POSSESSED` surge, at least 0.34 s apart (never more than three per second, WCAG 2.3.1). `POSSESSED` is event-only and is followed by a 10 s cooldown, so it cannot be held.
+- **Flash budget:** at most one full-face flash per `POSSESSED` surge, at least 0.34 s apart (never more than three per second, WCAG 2.3.1). `POSSESSED` holds only through a track's loudest section, at most 20 s, and is followed by a 6 s cooldown and a share budget (under 25 % of any track), so it cannot be held indefinitely.
 - **Readable HUD:** the archetype never covers the data layer or the HUD text; `hud_dim` text is chosen for at least 4.5:1 contrast on the screen colour.
 
 ### Built with Kiro
