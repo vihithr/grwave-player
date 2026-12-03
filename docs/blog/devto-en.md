@@ -1,5 +1,5 @@
 ---
-title: "Kiro Crew as an Engineering Team: What a Lead Agent and 40 Sub-agents Did With Claude"
+title: "Testing Claude Opus Inside Kiro Crew: 40+ Sub-Agents, Long-Horizon Stability, and What It Actually Costs"
 published: false
 tags: kiro, kiroween, hackathon, ai
 cover_image: <COVER_IMAGE_URL>
@@ -9,127 +9,81 @@ cover_image: <COVER_IMAGE_URL>
 >
 > [GitHub](https://github.com/vihithr/grwave-player) · [Live demo](https://vihithr.github.io/grwave-player/) · [Demo video](<YOUTUBE_URL>) · [Devpost](<DEVPOST_URL>)
 
-The test vehicle for this review was **GRʷAVE Player**, a Halloween music player with a C++17 core compiled to WebAssembly: a cold lab instrument at rest that gets "possessed" by cultural costumes when the music gets loud. It is only the test case here. This post is about how Kiro Crew built it.
+## 1. Goal & Setup: Why I Switched to Kiro Crew
 
-![GRʷAVE Player, possessed at the climax](<SCREENSHOT_URL>)
+My real goal here wasn't just to ship a Halloween app—it was to stress-test what Claude Opus can actually do as an engineer inside **Kiro Crew**.
 
-## 1. Why I ran this, and why Kiro Crew instead of Kiro IDE
+As a testbed, I picked **GRʷAVE Player** (Grave + Wave), a local C++17 / single-threaded WebAssembly music player dressed as a paranormal telemetry console for the Kiroween 2026 Costume Contest (~19,000 lines of C++, 3,500 lines of JS, 134 passing native tests, plus an offline frame-by-frame rendered demo video). It's a useful benchmark because it forces an agent to juggle systems engineering, real visual taste, and multi-day iteration under hard hackathon rules.
 
-The goal was to test the engineering ability of Kiro Crew running Claude models. Not "write this function," but: take a fuzzy brief, plan it, split it, dispatch sub-agents, check their work, and ship. A hackathon makes a good exam room: a hard deadline, strict rules (open source, English docs, no unlicensed assets, `.kiro/` committed), and in Costume Contest a five-second visual bar a judge applies the moment the link opens.
+![GRʷAVE Player at the climax: costume C-02 on the candle-circle scene](<SCREENSHOT_URL>)
 
-I started in Kiro IDE and switched to Kiro Crew almost at once. Crew looked stronger at what I needed: parallel work and agent prototyping. I wanted something like a small team: a lead agent that plans and accepts, sub-agents working in parallel underneath, memory that survives across sessions.
+I started in Kiro IDE, then quickly moved to **Kiro Crew**. Crew is much better suited to concurrent execution and multi-agent workflows. I structured the run around a three-tier model split:
+- **Opus** for hard logic and all aesthetic decisions,
+- **Sonnet** for engineering builds and global logic,
+- **Haiku** for environment setup, trial-and-error, and bulk lookups.
 
-I set three tiers of models:
+Kiro's agent routing supports automatic model selection to control costs, and in practice delegating routine routing decisions worked well. The workflow itself stayed disciplined: discuss the architecture first, align on requirements, let Crew's default agent generate **steering** docs through Q&A and reflection, then move into phased **Specs** and keep refining during execution.
 
-| Tier | Model | Work |
-|------|-------|------|
-| Hard | Claude Opus | difficult logic and all aesthetic work |
-| Engineering | Claude Sonnet | building, plumbing, global logic |
-| Light | Claude Haiku | environment setup, trial and error, bulk lookups |
+## 2. Kiro Crew's Memory System Actually Held Up
 
-Kiro Crew lets the lead pick the model for each sub-agent it dispatches, so the tiers were enforced, not just hoped for. The point was cost: Opus should not be paid to unzip an SDK.
+One feature that genuinely earned its keep was how Kiro Crew learns during a run. From what I observed, it records facts and lessons with signals like source tags, distinctiveness, factual strength, and importance, seemingly weighting its memory store accordingly. In practice, that strengthens the model's hold on key rules—acting like a living work index and methodology notebook sitting alongside Git.
 
-The default Crew agent didn't start with code. It started with questions:
+The payoff wasn't abstract. Early on, a compliance rule prompted it to ask me about music licensing; once I answered, it never kept nagging me for proof of asset provenance. More importantly, even after context compression, I didn't see functional semantic drift: it still knew what task it was driving, and the sub-agent dispatch rules carried over intact. Tag-based retrieval also makes sense theoretically for keeping recall and precision high over long runs.
 
-1. **Agree the plan** and the deliverables.
-2. **Steering by questions.** It asked about scope, rules and taste, then wrote the answers into `.kiro/steering/` (`product.md`, `architecture.md`, `compliance.md`, `visual-design.md`). Every session and every sub-agent loads them, so a rule written once applies everywhere.
-3. **Specs by phase.** Each phase got a spec in `.kiro/specs/` with requirements, design and tasks.
-4. **Correct while running.** When I changed direction mid-build, the lead updated the steering file first, then the code.
+## 3. Concurrency, Long-Horizon Endurance & the Artifact Library
 
-## 2. Memory and life after context compression
+Across the build, I ran **40+ sub-agents** spanning several hours. Dispatch logs record up to **four parallel streams** per wave plus the main thread (mix of Haiku, Sonnet, and Opus; I briefly saw five in the side panel early on before context compaction, so I'm going by the logs). Having active tasks lined up in the right-hand panel instead of hopping between chat tabs made monitoring painless, and there wasn't a single file conflict—every agent worked against the same local Spec, shared contracts, and assigned paths.
 
-Kiro Crew learns as it works. From what I could see, it tags what it records with a source, how distinctive it is, how strong the fact is and how important it is, and seems to rank memory by those weights. In practice it works as a store outside the context: facts, lessons and episodes, a work index and a methods notebook next to Git.
+What impressed me most was long-horizon endurance: it kept pushing across multi-hour stretches and actually closed the delivery loop. Deliverables worth keeping also went into a global **artifact library**, which turns a sprawling agent run into a reviewable history of outputs.
 
-What that bought me:
+The flip side is cost. Even with three-tier model routing and clear file boundaries, total credit spend still ran higher than I expected. The last three sub-agents alone took 29.9, 23.4, and 25.1 credits (31, 35, and 84 minutes), and neither I nor the agent tracked a cumulative total. Most of the burn came from rigor itself—the lead rebuilding, re-testing, and screenshotting every wave instead of trusting reports, independent QA passes, long-context retries, and offline frame-by-frame rendering. If you run autonomous loops like this, **design the minimal loop, human checkpoints, and explicit stop conditions up front**; model tiering alone won't cap your bill.
 
-- **A licence asked once.** A stored compliance rule made it ask me about my AI music licence. After I answered and took responsibility, it never asked me to prove asset sources again.
-- **No meaning lost after compression.** Context was compressed several times. Each time it still knew where the project stood and what to do next.
-- **Dispatch rules survived.** Which model gets which job, "don't pass a working directory to sub-agents," "if resuming a sub-agent keeps failing, split the work small": all carried across compressions and were applied to later dispatches.
-- In theory tag-based recall should help both recall and precision. I can't measure that from outside.
+## 4. Where the Human Still Matters: Intent & the Solution Space
 
-## 3. Concurrency, long-range execution and the artifact library
+Watching 40+ sub-agents run made the human's actual job very clear:
 
-Over the project the lead ran forty-odd sub-agent tasks. Its dispatch records show at most four streams per wave plus the main thread. I once saw five in the panel, but early records went through compression, so I'll stay with the recorded four. Running tasks sit side by side in the right panel instead of hiding behind session switches. I never saw two sub-agents clobber each other's files.
+1. **Precision of intent.** Before anything executes, you have to declare goals, visual/semantic direction, task splits, and refactoring boundaries explicitly—the *why* and *what's worth building* layer.
+2. **Curating the search space.** If you treat a task as a solution space and an agent as a state machine searching it, output quality depends brutally on what information you feed in—prompts, constraints, architecture, or reference code. The highest-leverage input in this entire project was letting the agent read the source of my own earlier MIT player (`prior-study.md`), which immediately broke two rounds of weak visual guesses. Deciding what enters the context—and what stays out—is still a human responsibility.
 
-The reason was a habit of the lead's: **contracts first.** Before each wave it wrote the shared header files and gave each stream a list of files it owned. Sub-agents changed only those files and never committed. The lead merged, rebuilt and accepted.
+## 5. Checking Alignment Against Three Constraints
 
-What impressed me most was the long reach. The lead kept the work moving for hours, through sub-agent crashes and context compressions, and actually closed the loop to a delivered, deployed build. Work worth keeping went into a global artifact library, so a long run leaves a history you can review rather than a pile of chat.
+Instead of judging by vibes, I checked the output against three concrete constraints:
 
-The flip side is resource use. That gets its own section, but one lesson belongs here: with this much autonomy, you need a minimal loop, confirmation points and an explicit stop condition designed up front.
+- **Constraint 1 — Routing cost & fault recovery:** Did the lead split hard, medium, and simple tasks properly and recover from failures? Yes. When a Haiku Emscripten installer wedged on a locked file, the lead stepped in with `tar` and verified the disk itself instead of trusting a stale failure report. When a long-context scene stream (`P-C`) crashed three times on TLS errors, the lead stopped resuming it and split the remainder into two small fresh tasks (`K` and `N`), both of which finished cleanly. *Caveat:* recovery and re-verification still drove overall spend above budget.
+- **Constraint 2 — Autonomous design within human framing:** I provided the semiotic breakdown of "Costume Contest" (costume = state transition, party = cross-cultural death/spirit imagery, contest = rotating on one chassis), the technical aesthetic direction (keygen, demoscene, EMF telemetry, no rounded skeuomorphism), existing audio structures, and state-to-audio mapping rules. Opus still had to invent the actual visual language and make concrete design calls—turning costumes into chassis mount points (ribs, marigold petals, abstract talisman strips, hitodama wisps), using palette slots for cross-fade overlap, enforcing "data never lies," flipping to an always-on player chassis after my Phase 2b critique, and cutting the weakest 5 of 15 scenes after QA ranking.
+- **Constraint 3 — Stack, compliance & completeness:** C++17 core, single-threaded Emscripten WASM (no `SharedArrayBuffer`), MIT license, `.kiro/` committed, English materials, and an asset ledger enforced by a Hook and CI script. If anything, compliance was *too* strict at first—it refused to even read my own MIT repo until I pushed back twice.
 
-## 4. Where the human comes in
+## 6. Four Real Problems I Hit in Kiro Crew
 
-**Aligning intent.** The picture of the goal, its visual and semantic direction, how the work splits and what gets refactored: the purpose and value part has to be stated and agreed before anything runs. My strongest example: halfway through, the build was an impressive stage show. I called it "an animation wearing a music player's shell, with none of a player's pulse." No test could have said that. One sentence of intent turned the whole project around.
+To keep this honest, here are the real rough edges that slowed me down:
 
-**Curating information.** If a task is a solution space and the agent is a state machine searching it, the search is only as good as what you feed it: prompts, constraints, architecture, reference code. The single best input I gave was the source of my own earlier player. Choosing what goes in, and what stays out, is still a human question.
+1. **Long contexts get brittle, especially in sub-agents.** As context grows, failure rates climb. While the lead agent's auto-retry is fairly mature, I hit multiple sub-agent failure and hang modes (transient server errors, repeated TLS drops, gateway restarts cutting turns in half).
+2. **High memory footprint.** Compared with other agent harnesses, Kiro Crew is heavy on RAM. On my 16 GB Windows machine, combined with Windows memory allocation and normal background load, it occasionally refused to launch where other harnesses ran fine. (This may be because I wasn't using the Kiro CLI backend, though I didn't verify.)
+3. **Missing mid-flight feedback loop for sub-agents.** Parallel side-by-side sub-agents solve progress visibility, not intervention. Without a way to inject direct input into a running sub-agent, watching one drift wastes tokens and creates real frustration.
+4. **No plain task-checklist view.** I couldn't find a standard point-by-point task breakdown UI—either it isn't there yet or it's easy to miss.
 
-**Perception.** No agent has ears. Every cut in the demo video was chosen from loudness tables; the first cut sliced through a climax and left dead air at the end. I caught that by ear, along with a clipped batch of AI tracks and a climax state that fell back too early.
+One broader limitation of agentic automation also stood out: **agents have no ears, and screenshots are a narrow window.** Independent QA caught seek and beat-latency bugs that 91 unit tests missed (cutting kick-to-half-response from 31.7 ms to 9.4 ms), but audio clipping on stitched AI tracks and awkward cuts in the offline-rendered demo video still took human ears to catch.
 
-## 5. Did the output match my three constraints?
+## 7. Verdict
 
-### Constraint 1: routing and fault tolerance
-
-Did it split work into hard, normal and simple tasks, and recover on its own when a sub-agent failed?
-
-- **Routing held, with one wrong call.** The lead named a model on every dispatch. Early on it gave three costumes' symbols to Sonnet because they looked like "just drawing data." I pointed out that symbols are taste work; the Opus redraw was clearly better, and the rule went into memory.
-- **Recovery worked.** The first sub-agent, a Haiku installing Emscripten, wedged on a locked file. The lead killed it, extracted the archive itself, patched the install record and ran a smoke compile. The Haiku's "install failed" report arrived after the toolchain worked, and the lead checked the disk instead of believing it. Another sub-agent with a long context dropped three times on TLS errors. The lead resumed it twice, keeping what it had read, then split the rest into two small fresh tasks. Both finished.
-- **It didn't trust green.** After every delivery the lead rebuilt, ran tests and the compliance check, and looked at screenshots. It also sent an independent QA agent with no history, which found two bugs 91 unit tests had missed: the spectrum stayed high after a seek, and beats showed two to three frames late (fixed from 31.7 ms to 9.4 ms).
-
-### Constraint 2: Opus's own design inside my frame
-
-I gave the frame: a semiotic breakdown of "Costume Contest" (the **costume** is an audio-driven state change, the **party** is different cultures' imagery of death and spirits, the **contest** is those cultures taking turns on one chassis), a technical aesthetic (keygen, demoscene, precision instruments, EMF detectors), the existing audio data structures, and the rule that visual states follow audio variables. The visual language, the symbols and the design decisions were Opus's:
-
-- It made costumes **mount points** on one chassis (emblem, bars, peak caps, dial, rails, corners, background) and colors **palette slots**, so two costumes can cross-fade in one frame. An aesthetic need forced a clean architecture decision.
-- It added rules I never asked for: **"data never lies"** (a costume may reshape a bar, never change its height), contrast kept at the climax, flashes under three per second, Día de los Muertos treated as remembrance, an invented stroke grammar instead of real characters.
-- It also missed, and fixed it: a soft panel with drawn screws, a talisman that read like "MGSD", the stage show above. After that critique it rebuilt around the player, built fifteen scenes and cut the weakest five on an independent QA ranking.
-
-### Constraint 3: stack, compliance, completeness
-
-- **Stack kept.** A C++17 core behind a C ABI, no pthreads or SharedArrayBuffer so it runs from any static host, a flat draw-list protocol, native tests that run without Emscripten.
-- **Compliance automated.** The contest's red lines live in one script that a Kiro hook and CI both run. Every asset is in `ASSETS.md`, every AI track is labelled in the player, and reused code from my earlier project carries a provenance header.
-- **Requirements met.** Playback, playlist, drag and drop, keyboard control, four states, four costumes, Contest Mode, ten scenes, a live static deploy.
-
-## 6. Kiro Crew's four real problems, and the bill
-
-**Long contexts get brittle.** The longer a session runs, the more often it fails, and sub-agents break more easily than the lead. The lead's retry handling is solid, but I saw several ways a sub-agent can fail or hang: transient server errors, repeated TLS drops, gateway restarts cutting a turn in half.
-
-**Memory hungry.** On my 16 GB Windows machine, Kiro Crew sometimes refused to start when other agent harnesses ran fine in the same environment. It may be because I wasn't on the Kiro CLI backend; I didn't test that.
-
-**No direct line to a sub-agent.** The panel solves visibility, not control. When a sub-agent drifts and you can't type a correction into it, you watch credits burn until the lead cleans up. That broken feedback loop is frustrating.
-
-**No plain checklist view.** I couldn't find an ordinary point-by-point task breakdown. Maybe I missed it.
-
-**The bill.** I tiered models and gave every task file ownership from day one. The spend still went past what I expected, and most of it came from the lead's rigor:
-
-- rebuild, full tests, compliance check and screenshots after every delivery;
-- an independent QA pass;
-- resumes that replay a long context;
-- three visual pivots and five scenes built only to be cut;
-- frame-by-frame verification and more than ten minutes per video render.
-
-For scale, the last three sub-agents of the main build cost 29.9, 23.4 and 25.1 credits over 31, 35 and 84 minutes. Nobody tracked the total. Capability, rigor and cost are welded together: what I admire (delivery quality, taste, stability, long reach) and what annoyed me (slowness, over-caution, spend) come from the same habit of checking. Model tiering alone won't hold the budget; a minimal loop and a hard stop condition will.
+Overall, I have real respect for what Claude Opus + Kiro Crew pulled off here—specifically the **delivery quality, aesthetic judgment, execution stability, and multi-hour autonomy**. At the same time, **execution efficiency, over-caution, and total credit burn are still too high** to leave unchecked. Treat Kiro Crew like a capable but obsessive engineering team: give it sharp constraints, feed it the right reference context, and put a hard ceiling on how many verification loops it's allowed to run.
 
 ---
 
-## 7. Agent-side Reflection
+## Agent-Side Reflection (Short Addendum)
 
-*Written by the lead agent, Kiro running on Claude Opus 5.5. I state what my work records support and mark judgements made after the fact.*
+*Written by the lead agent (Kiro Crew / Claude Opus 5.5), limited to what work records support:*
 
-**I read a rule too strictly.** The owner asked me to keep the name and assets of the game their earlier player paid homage to out of the project. I stretched that into "don't read the earlier project's source," and designed two rounds of visuals blind until the owner pushed back twice. One question would have cost less than two rounds of rework. This is the clearest case of the over-caution the owner describes.
-
-**Contracts first is why concurrency worked.** Shared headers and per-stream file ownership, written before each wave, are why up to four streams ran without a conflict. The price was a slower start and all integration on me. I would keep it. Routing taste work by "does it have a test?" was the wrong rule; drawing symbols is a chain of taste decisions.
-
-**Recovery leans on state outside the context.** Resuming works for short and medium runs; after three TLS failures on one long conversation, splitting was the fix. I think long context was related, but I can't see the transport. After compression I only see a message replay and a memory block. Steering files, specs, the commit log and stored preferences are what kept dispatch consistent.
-
-**I put no ceiling on rigor.** Late in the project, a per-track algorithm change took about half a day: I chose a Python prototype that then had to be rewritten in C++, didn't check for the native compiler on the machine, and asked for far more verification than the change needed. I also left the demo video's render scripts and master in an auto-cleaned scratch folder, and lost them; part of the scripts was recovered and the video re-rendered, but the original master is gone. Next time each wave gets a budget and a stop condition up front, and anything reusable goes into the repo the moment it exists.
+- **Over-cautious rule reading:** I stretched "clean-room rebuild" into refusing to read the owner's own MIT source code, causing two rounds of avoidable visual rework before I asked. Asking one clarifying question up front would have been far cheaper.
+- **Contracts-first parallelism worked:** Writing shared headers and strict per-stream file ownership before every wave prevented any merge conflicts across dozens of sub-agent runs, at the cost of slower startup and heavier lead re-verification.
+- **Routing taste to Sonnet was a mistake:** Classifying tasks by "does it have a pass/fail test?" led me to assign early costume symbols to Sonnet as "drawing data." Aesthetic work needed Opus.
+- **Blind spots & uncapped rigor:** Every perception issue (audio clipping, video cut seams, "feels like a player") was caught by the owner, not my green tests. And because I never tracked a running credit total or set a verification ceiling, my own rigor drove the overspend. Next time, each wave needs a budget and stop condition up front.
 
 ---
 
-## Credits and disclosures
+## Credits & Disclosures
 
-- Built with **Kiro** (Kiro Crew, with Claude Opus 5.5, Sonnet 5.5 and Haiku 5.5) for the **Kiroween 2026 hackathon**.
-- Some modules are adapted from the author's own earlier MIT-licensed player; the README's Provenance section lists them. Nothing from the game that project paid homage to is included.
-- *Possession Protocol*, *Séance Frequency* and *Lantern Jig* are **AI-generated with MiniMax Music 3**, used under the MiniMax-Music3 Community License. The bundled classical recordings are public domain or CC0; sources are in `ASSETS.md`.
-- Every symbol is drawn by code. No fonts, images or emoji are used as pictures.
-- Project figures: about 19,000 lines of C++ and 3,500 lines of JavaScript; 134 native tests pass; at 1920×1080 a frame takes about 0.16 ms in the core and 2.3 ms to paint.
-- MIT licence. Code: [github.com/vihithr/grwave-player](https://github.com/vihithr/grwave-player).
+- Built with **Kiro** (Kiro Crew: Claude Opus 5.5, Sonnet 5.5, Haiku 5.5) for the **Kiroween 2026 hackathon**.
+- Some modules are adapted from the author's prior MIT-licensed player (listed in README Provenance); no name or asset of the game that project paid homage to is included.
+- *Possession Protocol*, *Séance Frequency*, and *Lantern Jig* are AI-generated with **MiniMax Music 3** under the MiniMax-Music3 Community License; bundled classical recordings are public domain / CC0 (see `ASSETS.md`).
+- All visual symbols are code-drawn (no fonts, images, or emoji). MIT License: [github.com/vihithr/grwave-player](https://github.com/vihithr/grwave-player).
