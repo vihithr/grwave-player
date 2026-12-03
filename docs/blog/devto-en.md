@@ -9,91 +9,85 @@ cover_image: <COVER_IMAGE_URL>
 >
 > [GitHub](https://github.com/vihithr/grwave-player) · [Live demo](https://vihithr.github.io/grwave-player/) · [Demo video](<YOUTUBE_URL>) · [Devpost](<DEVPOST_URL>)
 
-## Where this started: a test, not a product
+## How this started: a stress test, not a hackathon passion project
 
-My question was simple. Can Claude Opus actually do engineering? Not write a function or fix a bug, but start from a vague intent, plan, split the work, dispatch it, check it, and hand back something that works.
+I didn't enter Kiroween because I was dying to build a Halloween app. Honestly, I had free credits sitting around and wanted to see what Claude Opus can actually do when you treat it like an engineer instead of an autocomplete box—not "write this helper function," but taking a fuzzy brief, splitting the work, dispatching sub-agents, checking its own output, and shipping something real.
 
-The hackathon was just a good exam room. It has a deadline and hard rules (open source, English materials, no unlicensed assets, `.kiro/` committed), and a category where a judge can tell good from bad within five seconds of opening a link: Costume Contest, which is about the interface. Those constraints make it hard for "looks done" to pass as "is done".
+A hackathon just happens to be a great test harness. It comes with a hard deadline, strict rules (open source, English docs, no unlicensed assets, `.kiro/` kept in Git), and—in Costume Contest—a ruthless five-second visual bar. Either the interface grabs you when you open the link, or it doesn't. You can't fake your way past that with "technically it compiles."
 
-The project I picked was **GRʷAVE Player** (Grave + Wave): a local music player dressed as a paranormal telemetry instrument. At rest it is a cold lab device. Push the music and it gets "possessed" by a cultural costume. Underneath is a C++ core compiled to WebAssembly; the web page only plays the sound and paints. The brief tests three things at once: engineering (audio analysis, sync, performance), taste (does the costume look good), and long-range execution (many rounds of change over several days).
+The test case I threw at it was **GRʷAVE Player** (Grave + Wave): a local music player disguised as a paranormal telemetry console. When the music is quiet, it sits there like a cold lab instrument. Turn things up, and the console gets "possessed" by rotating cultural costumes. Under the hood is a C++17 core compiled to single-threaded WebAssembly; the browser shell just decodes audio and paints draw commands. It's a decent torture test because it pokes three things at once: systems/audio engineering, actual visual taste, and whether an agent can hold a project together across days of revisions.
 
-I started in Kiro IDE and soon moved to Kiro Crew, because the way I wanted to work looked more like running a team: a lead agent that plans and accepts, a group of sub-agents working in parallel underneath, and memory that survives across sessions. I expected a three-tier split: Opus for hard logic and all aesthetics, Sonnet for engineering and global logic, Haiku for environment setup, trial and error, and bulk lookups. My job was to state requirements, set constraints and judge the results.
+I started in Kiro IDE, then switched to Kiro Crew almost immediately. What I really wanted felt closer to running a small engineering team—a lead agent planning and reviewing, parallel sub-agents grinding underneath, and memory that survives across sessions. I set up a three-tier split: Opus for hard logic and anything involving taste, Sonnet for engineering and plumbing, Haiku for environment setup, trial-and-error, and bulk lookups. My job was supposed to stay simple: state what I want, draw the boundaries, and say yes or no to the results.
 
-## The human gave the frame, Opus made the calls
+## I brought the concept; Opus made the taste calls
 
-I put a fair amount into the design, but all of it was framing. I broke "Costume Contest" into three semiotic layers: the **costume** is a transformation, the **party** is a gathering of cultures' imagery of death and ghosts, the **contest** is those cultures taking turns on the same chassis. I set the technical aesthetic: keygen, demoscene, precision instruments, EMF detectors, no rounded corners or skeuomorphism. I handed over the existing audio data structures and the rule that visual states should be driven by audio variables.
+To be fair, I didn't hand Opus a blank sheet. I gave it the conceptual frame: break "Costume Contest" into three layers—the **costume** as an audio-driven state shift, the **party** as imagery of death and spirits across different cultures, and the **contest** as those cultures taking turns on one shared chassis. I also set the aesthetic direction: keygen, demoscene, precision instruments, EMF detectors, zero soft rounded corners or skeuomorphic screws. Plus my existing audio data structures and the rule that visual states must react to real audio variables.
 
-What it actually looks like, Opus decided. A few things stood out to me.
+Everything you actually see on screen, though, came from Opus.
 
-**It turned costumes into mount points.** Instead of writing an interface per culture, it defined one shared chassis, and each costume hangs its own pieces on the same parts: emblem, spectrum bars, peak caps, level dial, rails, corners, background. So C-01's spectrum bars are a stack of ribs, C-02's are marigold petals, C-03's are hanging talisman strips, and C-04's are rising hitodama wisps. So that two costumes can overlap in one frame during a switch, it made colors palette slots rather than raw RGB. That is an architecture decision forced by an aesthetic need.
+Instead of building four separate UIs, it turned costumes into **mount points** on a single hardware chassis—emblem, spectrum bars, peak caps, level dial, rails, corners, background. Same instrument, different haunting: C-01 stacks ribs for spectrum bars, C-02 uses marigold petals, C-03 hangs paper talisman strips, and C-04 sends up drifting hitodama wisps. And because two costumes needed to cross-fade in the same frame during a switch, it replaced raw RGB colors with palette slots. Watching an aesthetic requirement force a clean architecture decision was genuinely impressive.
 
-**It added rules I never asked for.** "Data never lies": a costume may change a bar's shape, never its height. Full-face tinting made the data hard to read at the climax, so it ruled that the data layer always keeps its contrast and flashes stay under three per second. Culturally, Día de los Muertos is a remembrance, not a horror holiday, so its climax is a burst of petals; the talisman uses only an invented stroke grammar, no real characters. None of this was in my requirements.
+It also invented guardrails I never asked for. One was **"data never lies"**: a costume can reshape a spectrum bar, never fudge its height. When full-screen climax tinting started washing out the meters, it locked the data layer's contrast and capped flashes under three per second. It even caught cultural nuances on its own—treating Día de los Muertos as remembrance (a burst of petals at climax) rather than cheap horror, and inventing an abstract stroke grammar for the talisman instead of slapping real characters onto it.
 
-**It also got things wrong, and fixed them.** The first face was a soft retro panel with rounded corners and screws: well made, but with no character, and I rejected it. The first talisman read like the Latin letters "MGSD". The biggest miss was Phase 2b: an impressive staged show, which I summed up as "an animation wearing a music player's shell, with none of a player's pulse."
+Of course, it also whiffed plenty of times before getting there. The very first UI was a polite, rounded retro panel with little drawn screws—nicely made, totally forgettable, rejected on sight. The first pass at the talisman somehow read like the Latin letters "MGSD". And the biggest miss was Phase 2b: a dramatic stage show that looked cool in isolation, until I told it bluntly that it felt like "an animation wearing a music player's shell, with none of a player's pulse."
 
-The correction after that is the best evidence of what it can do. It flipped the priorities. The track list, time, whole-track overview, spectrum and L/R channel wings now stay on screen in every state, and the show moved into a central window. Every moving part has to answer a measured feature of the music: the beat, the bar, a phrase lifting, a sound decaying, left against right. It added tempo and bar tracking. Each of the ten scenes has one metaphor: a ring of 43 candles that ducks and flares on the downbeat, a radar that turns once per bar, a polygraph that stamps sudden spectral change. It had built fifteen scenes; following an independent QA agent's ranking, it cut the weakest five.
+What happened after that critique is what actually sold me on Opus. It didn't just tweak colors—it flipped the layout hierarchy upside down. The track list, clock, full-track overview, spectrum scale, and L/R channel wings became permanent fixtures on the chassis in every state, while the visual show moved into a framed central window. Every moving piece had to answer a measured signal—beat, bar, phrase lift, decay, stereo spread—backed by newly added tempo and bar tracking. Each of the ten final scenes got one clear metaphor (43 candles ducking and flaring on the downbeat, a radar sweeping once per bar, a polygraph stamping sudden spectral spikes). It had actually built fifteen scenes, then cut the weakest five after an independent QA agent ranked them.
 
-## A few things that actually happened
+## Four moments that showed how the machine actually works
 
-A count shows scale, not process. These episodes show how the setup really ran.
+Sub-agent counts sound nice in a summary, but they don't tell you what it feels like to sit in the chair. These episodes did:
 
-**The Haiku installer got stuck.** The first sub-agent was a Haiku told to install Emscripten. It hit a locked file during extraction and could not get past it. The lead stopped it, extracted the archive with `tar` itself, patched the install record and ran a small compile test. The Haiku's final "not installed" report arrived after the toolchain was already working. The lead didn't take it at face value; it checked the disk again and confirmed the tools ran.
+**The Haiku installer that reported failure too late.** The very first sub-agent was a Haiku tasked with installing Emscripten. It hit a locked file during extraction and wedged. The lead agent killed it, extracted the archive with `tar` itself, patched the install record, and ran a smoke compile. Then the Haiku's "install failed" report trickled in after the toolchain was already working. To the lead's credit, it didn't blindly trust the message—it checked the disk again and moved on.
 
-**One sub-agent died three times.** The Phase 2c scene stream (P-C) had a very long context and dropped three times in a row on TLS errors. The first two times the lead resumed it, keeping everything it had read. After the third, it stopped resuming that conversation and split the rest into two small fresh tasks (K and N), each told to read files in short chunks. Both finished. The lesson "if resuming fails, split it small" went into memory, and later dispatches followed it.
+**The long-context agent that kept dying on TLS.** The Phase 2c scene stream (P-C) accumulated a huge context and dropped three times in a row on TLS errors. The first two times, the lead resumed it to preserve what it had read. On the third crash, it gave up on resuming, split the remaining work into two fresh, bite-sized tasks (K and N), and told both to read files in small chunks. Both finished cleanly—and "when resume fails, split small" went straight into memory for later waves.
 
-**All tests green, behaviour wrong.** Every round, the lead rebuilt the WebAssembly, ran the tests and looked at screenshots itself instead of trusting reports. Even so, some problems needed a different pair of eyes. In the fourth wave it sent an independent QA agent that hadn't seen the history. QA found that after seeking to a quiet passage the spectrum and peaks stayed high, and that the beat showed up two to three frames late. Ninety-one unit tests had caught neither. After the fix, the time from a kick to half of the visual response went from 31.7 ms on average to 9.4 ms.
+**91 green unit tests, broken playback behavior.** The lead didn't rubber-stamp sub-agent reports; after every wave it rebuilt the WASM, ran tests, and inspected screenshots itself. Still, some bugs need a fresh pair of eyes. In wave four it dispatched an independent QA agent with zero prior context. That QA agent immediately caught two things 91 unit tests had missed: seeking to a quiet passage left the spectrum and peaks frozen high, and beats landed two to three frames late. After the fix, average time from a kick drum to half visual response dropped from 31.7 ms to 9.4 ms.
 
-**It can't hear.** The demo video is rendered offline, frame by frame, from the real core, so picture and sound line up exactly. That part is well done. But every cut and fade was chosen from per-bar loudness and spectrum numbers. The first version cut away in the middle of the climax and left a silent gap at the end; the second had a hard cut and an audio dropout in the seek demo. I heard those. Earlier, a batch of AI tracks had extra gain applied after the parts were joined and clipped; I caught that by ear too.
+**No ears in the room.** The demo video is rendered offline, frame by frame, straight from the real WASM core so audio and visuals lock together tightly. Clever—except none of the agents can actually hear. Every cut and fade was picked from per-bar loudness tables. The first cut sliced right through a climax and left dead air at the end; the second had a jarring jump and an audio dropout during the seek demo. Earlier, a batch of AI tracks clipped because extra gain was applied after stitching. I caught every single one of those by ear.
 
-**The climax was too short.** We designed the state machine together: POSSESSED could only be triggered by a strong transient and fell back after a few seconds. That anti-fatigue rule was mine. Watching the video, I found the climax had no sustained burst. When I said so, it changed POSSESSED to hold through the song's whole loudest section (up to 20 s), with a share cap that keeps it under a quarter of any track.
+I also got caught by my own rule once. Early on, I insisted that the POSSESSED climax state should only burst briefly and fall back to avoid visual fatigue. Watching the actual video, the climaxes felt weirdly choked off. Once I pointed it out, the lead adjusted POSSESSED to ride through a track's loudest section (up to 20 seconds), capped so it stays under a quarter of any song.
 
-On concurrency: the lead's dispatch records show at most four streams per wave, plus the main thread. I once saw five running in the panel, but the early records went through context compression and can't be traced one by one, so this post goes with the recorded four.
+*(Quick note on concurrency: the lead's dispatch logs record at most four parallel streams per wave plus the main thread. I swear I saw five running in the side panel at one point, but early logs went through context compression and can't be traced one by one, so I'm sticking to the recorded four here.)*
 
-## Memory and long-range execution
+## Where Kiro Crew genuinely surprised me
 
-Kiro Crew learns as it works. As far as I can see, it records things with a source tag, how distinctive they are, how strong the fact is and how important it is, and seems to rank its memory by those weights. The effect is that its belief in specific points gets stronger, and the facts, lessons and episodes it keeps act like a work index and a notebook of methods that lives next to Git.
+Kiro Crew picks up habits as it goes. From what I observed, it tags memories with source, distinctiveness, factual strength, and importance, seemingly weighting retrieval by those signals. In practice it feels like a working notebook that lives alongside Git.
 
-The benefits were concrete. Because of a stored rule it asked me once about a music licence; after I answered, it stopped asking me to prove where my assets came from. After context compression I didn't notice any real loss of meaning. It still knew what it was doing, and the rule for which model gets which job carried over intact. Across forty-odd sub-agent runs spanning several hours it kept moving forward and actually closed the loop to delivery. Running tasks sat side by side on the right instead of making me hop between sessions. Work worth keeping went into a global artifact library, which on a long task becomes a history you can review.
+That wasn't just theoretical. Early on, a compliance rule prompted it to ask me about music licensing; once I answered, it stopped pestering me for proof of asset provenance. Even after context compression, it didn't suffer the usual lobotomy—it still knew where the project stood, and the model-routing rules survived intact. Across forty-odd sub-agent runs over several hours, it kept pushing forward and actually closed the loop to a working delivery. Having parallel tasks lined up on the right instead of tab-hopping between chats made monitoring effortless, and the global artifact library gave long runs an auditable trail.
 
-This was the part that surprised me most.
+## Where Kiro Crew still hurts
 
-## Kiro's limits
+Plenty of rough edges showed up once the project got big:
 
-I don't want this to read like an ad. These problems are real:
+**Long contexts get brittle.** The longer a session runs, the more often things snap—especially in sub-agents. The lead's retry loop is solid, but sub-agents found plenty of ways to die or hang: transient server errors, repeated TLS drops, gateway restarts slicing a turn in half.
 
-**Long contexts are fragile.** The longer the context, the more failures, and sub-agents break more easily than the lead. The lead's retry handling is fairly mature, but I saw several ways a sub-agent can fail or hang: transient server errors, repeated TLS errors, gateway restarts cutting a task off mid-turn.
+**Heavy RAM footprint.** On my 16 GB Windows machine, between Windows memory allocation and normal background apps, Kiro Crew flat-out refused to start a few times when other agent harnesses ran fine in the exact same environment. That might be because I wasn't using the Kiro CLI backend, though I didn't test that hypothesis.
 
-**It is memory hungry.** Compared with other agent harnesses it needs more RAM. On my 16 GB Windows machine, with Windows' memory allocation and background load, it sometimes refused to start while other harnesses ran fine in the same environment. It may be because my backend wasn't Kiro CLI; I didn't verify that.
+**No way to steer a sub-agent mid-flight.** Watching parallel sub-agents in the sidebar solves visibility, not control. When you see one drifting down a bad path and can't type a single correction into it, you just sit there watching credits burn until the lead cleans up. That missing feedback loop is genuinely frustrating.
 
-**The feedback loop has a gap.** Parallel sub-agents fix "what is happening right now?", but I couldn't type directly into a sub-agent. Watching one drift without being able to step in wastes tokens and feels like losing control.
+**No plain task checklist.** I never found a straightforward point-by-point task breakdown view—either it's missing or well hidden.
 
-**No plain checklist view.** I couldn't find an ordinary point-by-point task breakdown. Maybe I missed it.
+**Automation is blind and deaf.** No agent has ears, and a still screenshot can't tell you whether a beat grooves or whether a console feels like a real music player. Every major course correction in this build came from human eyes and ears.
 
-**Automation doesn't cover human perception.** It has no ears, and a screenshot is a narrow window. A still image can't show whether a beat lands, and a unit test can't prove "this feels like a player". The most important corrections in this project all came from a human's eyes and ears.
+## The credit bill: rigor and burn rate are the same thing
 
-One note: an "Opus unavailable" error came up once during the project. It turned out to be my local network, not Kiro.
+I tried to be smart about cost from day one—Haiku for grunt work, Sonnet for engineering, Opus only for hard logic and taste, with explicit file ownership per task. The spend still blew past what I expected.
 
-## Cost: rigor isn't free
+It wasn't wasted on nonsense, either. Looking at where the credits actually went:
 
-I tiered the work from the start: simple jobs to Haiku, engineering to Sonnet, only hard and aesthetic work to Opus. Task briefs set boundaries and owned files. Even so, total spend was higher than I expected.
+- **Relentless re-verification.** After every sub-agent delivery, the lead rebuilt, ran the full test and compliance suites, and took screenshots instead of trusting reports. That's why nothing broke—and it's a fixed tax on every wave.
+- **Independent QA.** Worth every bug it caught, still a full extra pass.
+- **Long-context retries.** When a sub-agent dies three times, every resume replays a massive context.
+- **Pivots and cuts.** Three major visual overhauls, plus building 15 scenes only to cut 5, is real compute thrown overboard.
+- **Offline rendering.** Frame-by-frame state sweeps across a dozen tracks and ten-plus minutes per video render add up fast.
 
-Looking back, most of it went to a few places:
+For concrete scale: just the final three sub-agents burned 29.9, 23.4, and 25.1 credits across 31, 35, and 84 minutes. Neither I nor the agent tracked a running project total—a mistake I won't repeat.
 
-- **The lead's re-verification.** After every delivery it rebuilt, ran all tests and the compliance check and took screenshots, instead of trusting the report. That is why delivery was stable, and it is a fixed extra cost.
-- **Cross-checking.** The independent QA agent found real bugs, and it was a whole extra round.
-- **Failure and recovery on long contexts.** One sub-agent dropped three times, and each resume carried a long context again.
-- **Work thrown away by pivots.** Three big visual pivots, and fifteen scenes built with five cut, are real compute spent.
-- **Offline verification.** Frame-by-frame state measurements over a dozen tracks, and more than ten minutes per video render.
+Here's the honest trade-off I walked away with: capability, rigor, and cost are welded together. Everything I genuinely admire about this run—the final polish, Opus's aesthetic judgment, the execution stability, the multi-hour autonomy—comes directly from how obsessively it checks its own work. Everything that annoyed me—the slowness, the over-caution, and the credit burn—comes from the exact same habit. Model tiering alone won't save your budget. If you run autonomous multi-agent loops like this, you have to design a minimal loop, human checkpoints, and a hard stop condition before you hit go.
 
-The per-run numbers I can see: the last three sub-agents cost 29.9, 23.4 and 25.1 credits and took 31, 35 and 84 minutes. Nobody tracked the project total, which is a lesson in itself.
+## What's still on the human
 
-My conclusion is that capability, rigor and cost are tied together. Much of what I admire here, the delivered result, the aesthetic sense, the stable execution, the long reach, comes from it checking itself over and over. What I'm less happy with, the efficiency, the over-caution and the overall spend, comes from the same place. If you work this way, design the minimal loop, the checkpoints and a clear stop condition before you start. Don't expect model tiering to keep cost down on its own.
-
-## What the human still has to do
-
-First, state the intent precisely. The picture of the goal, the visual and semantic direction, how the work splits and what gets refactored: the purpose and value part has to be aligned before anything runs.
-
-Second, supply enough information. If a task is a solution space and the agent a state machine searching it, the search is only as good as what goes in: prompts, constraints, architecture, reference code. The best single input in this project was the source of my own earlier project. Where information comes from, and what to leave out, is still a human question.
+Two things never went away. First, **precision of intent**: what the thing is for, where the aesthetics and semantics should land, and when to throw away a clean-looking v1 because it lacks soul. Second, **information curation**: if the task is a solution space and the agent is a state machine searching it, the quality of the search depends brutally on what you feed it. The single highest-leverage input in this entire project was letting it read the source code of my own earlier player. Deciding what context goes in—and what stays out—is still our job.
 
 ---
 
