@@ -29,8 +29,13 @@ void pending_build(DrawList& dl, const Frame& f, const SceneCtx& c) {
 
 }  // namespace
 
+#if defined(_MSC_VER) && !defined(__clang__)
+// MSVC has no weak data symbols; every scene file is present, so the placeholders are not needed.
+#define GRWAVE_PENDING_SCENE(sym, code, name, readout)
+#else
 #define GRWAVE_PENDING_SCENE(sym, code, name, readout) \
     __attribute__((weak)) const Scene sym = {code, name, readout, &pending_reset, &pending_build};
+#endif
 
 GRWAVE_PENDING_SCENE(kSceneTelemetry, "S-01", "TELEMETRY", "BENCH")
 GRWAVE_PENDING_SCENE(kSceneCandleCircle, "S-02", "CANDLE CIRCLE", "FLAME")

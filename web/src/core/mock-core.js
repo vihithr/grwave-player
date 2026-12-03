@@ -61,6 +61,14 @@ export class MockCore {
   setPlaylist() {}
   pageBy() {}
   debugFeatures() { return null; }
+  // ABI v5 song map: the backup core has none (begin reports unsupported, so the host skips the analysis).
+  songmapBegin() { return -1; }
+  songmapBuffer() { return null; }
+  songmapFeed() {}
+  songmapStep() { return -1; }
+  songmapClear() {}
+  songmapInfo() { return null; }
+  songmapSections() { return null; }
   setTrackInfo(title, positionS, durationS) {
     this._title = title;
     this._pos = positionS;

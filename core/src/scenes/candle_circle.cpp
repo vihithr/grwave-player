@@ -354,7 +354,7 @@ void draw_candle(DrawList& dl, const forms::Look& k, const Geo& g, const Frame& 
     if (L > g.px(1.0f)) {
         flame_form(dl, k, g, ax, L, k.r2);
         if (k.surge > 0.02f) {   // flare: hot halo around the same length
-            float xy[16];
+            float xy[2 * 9];   // 8 outline points plus the closing one
             const int n = teardrop(ax, L, g.px(kFlameW) * (1.15f + 0.25f * k.surge) * g.wf, xy);
             xy[2 * n] = xy[0];
             xy[2 * n + 1] = xy[1];

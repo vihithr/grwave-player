@@ -15,6 +15,8 @@ set(GRWAVE_EXPORTS
   _grwave_set_scene _grwave_scene_count _grwave_scene_name _grwave_scene_code _grwave_show_state
   _grwave_overview_buffer _grwave_set_overview _grwave_playlist_buffer _grwave_set_playlist
   _grwave_playlist_page _grwave_playlist_show _grwave_hit_test _grwave_debug_features
+  _grwave_songmap_begin _grwave_songmap_buffer _grwave_songmap_feed _grwave_songmap_step
+  _grwave_songmap_clear _grwave_songmap_info _grwave_songmap_sections
   _malloc _free
 )
 list(JOIN GRWAVE_EXPORTS "," GRWAVE_EXPORTS_CSV)

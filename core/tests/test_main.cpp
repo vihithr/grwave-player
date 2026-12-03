@@ -1,7 +1,11 @@
 // Test runner. Usage: grwave_tests [name]   (no name = run all)
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <new>
+#ifdef _MSC_VER
+#include <crtdbg.h>
+#endif
 
 #include "test.h"
 
@@ -12,7 +16,7 @@ struct Entry {
     const char* name;
     TestFn fn;
 };
-constexpr int kMaxTests = 128;
+constexpr int kMaxTests = 256;
 Entry g_tests[kMaxTests];
 int g_count = 0;
 int g_failures = 0;
@@ -37,7 +41,7 @@ long long allocation_count() { return g_allocs; }
 void* operator new(std::size_t n) {
     ++grwave_test::g_allocs;
     void* p = std::malloc(n ? n : 1);
-    if (!p) std::abort();
+    if (!p) { std::printf("operator new failed: %zu bytes\n", n); std::abort(); }
     return p;
 }
 void* operator new[](std::size_t n) { return operator new(n); }
@@ -54,12 +58,25 @@ void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 int main(int argc, char** argv) {
     using namespace grwave_test;
     const char* only = argc > 1 ? argv[1] : nullptr;
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // keep progress visible when a test aborts or hangs
+#ifdef _MSC_VER
+    const int kReports[] = {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT};
+    for (int t : kReports) {   // Debug CRT / run-time-check failures: print instead of a dialog
+        _CrtSetReportMode(t, _CRTDBG_MODE_FILE);
+        _CrtSetReportFile(t, _CRTDBG_FILE_STDERR);
+    }
+#endif
     int ran = 0;
     for (int i = 0; i < g_count; ++i) {
         if (only && std::strcmp(only, g_tests[i].name) != 0) continue;
         const int before = g_failures;
         std::printf("[ RUN  ] %s\n", g_tests[i].name);
-        g_tests[i].fn();
+        try {
+            g_tests[i].fn();
+        } catch (const std::exception& e) {
+            std::printf("    EXCEPTION: %s\n", e.what());
+            ++g_failures;
+        }
         std::printf("[ %s ] %s\n", g_failures == before ? " OK " : "FAIL", g_tests[i].name);
         ++ran;
     }

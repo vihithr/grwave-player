@@ -43,6 +43,9 @@ struct Frame {
 
     // Phase 2b. Never null once S-A wires it; scenes may assume it is set.
     const Features* feat;
+
+    // Phase 2d: the finished song map (nullable; only set while valid). Read-only, owned by the context.
+    const SongMap* songmap;
 };
 
 }  // namespace grwave

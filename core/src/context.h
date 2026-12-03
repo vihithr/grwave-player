@@ -9,6 +9,7 @@
 #include "analysis/levels.h"
 #include "analysis/params.h"
 #include "analysis/scope.h"
+#include "analysis/songmap.h"
 #include "costumes/contest.h"
 #include "dynamics/activation.h"
 #include "dynamics/afterimage.h"
@@ -99,7 +100,13 @@ struct grwave_ctx {
     int pl_page = 0;
     int lost_current = -1;        // playlist index of the track SIGNAL LOST names
     float hit_abi[3] = {0, -1, 0};
-    float debug_abi[10] = {};   // grwave_debug_features()
+    float debug_abi[20] = {};   // grwave_debug_features()
+
+    // ---- Phase 2d (ABI v5): the song map. The builder (and its finished map) survives grwave_reset();
+    // it holds ~16 KB of plain data and allocates its work buffers only inside begin().
+    grwave::SongMapBuilder songmap;
+    float songmap_info[9] = {};
+    float songmap_sections[5 * grwave::kSongMapMaxSections] = {};
 
     grwave::face::Data face_data() const {
         grwave::face::Data d;

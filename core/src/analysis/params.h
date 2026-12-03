@@ -154,6 +154,74 @@ struct ShowParams {
     float end_window_s = 1.5f;      // reset within this long of the track end = natural end
 };
 
+// Song map (Phase 2d): the whole-track analysis (SongMapBuilder) and the plan-driven activation.
+// Names and defaults mirror the research prototype's P dict one to one.
+struct SongMapParams {
+    float silence_db = -50.0f;          // a bar whose level is below this is silent
+
+    // Intensity: floors of sigma for the z-scores (physical units), so a flat track gets small z, not inflated noise.
+    // Order of every 7-element array: loud, low, high, cent, ons, width, peaks.
+    float floor[7] = {2.0f, 2.5f, 2.5f, 0.15f, 0.6f, 0.03f, 1.2f};
+    // Intensity weights (prototype dict `w`).
+    float w_loud = 0.30f, w_low = 0.16f, w_high = 0.16f, w_cent = 0.08f, w_ons = 0.12f, w_peaks = 0.12f, w_width = 0.06f;
+
+    // Tempo
+    float tempo_lo = 78.0f, tempo_hi = 185.0f;   // BPM search range
+    float tempo_prior_bpm = 125.0f;
+    float tempo_prior_oct = 1.0f;                // width of the log2 prior, in octaves
+    float dp_alpha = 100.0f;                     // beat tracker transition penalty
+    float lock_conf = 0.12f;                     // normalised autocorrelation at the beat lag to call the grid locked
+
+    // Segmentation
+    int seg_k[2] = {8, 4};                       // checkerboard half-sizes in bars
+    int min_section_bars = 4;
+    int max_section_bars = 16;
+
+    // Labelling
+    float climax_z = 0.35f;
+    float climax_sd = 0.6f;
+    float climax_outlier_sd = 1.0f;
+    float flat_sd = 0.2f;
+    float soft_sd = 0.3f;
+    float soft_contrast = 0.8f;
+    float climax_near = 0.35f;
+    float climax_contrast = 0.5f;
+    float climax_min_s = 6.0f;
+    int hold_min_bars = 8;
+    float hold_min_s = 6.0f;
+    int merge_gap_bars = 2;
+    int build_lens[4] = {16, 12, 8, 4};
+    float build_slope = 0.035f;
+    float build_rise = 0.35f;
+    float outro_max_s = 30.0f;                   // OUTRO only within this long of the track end
+    float manifest_s = 0.25f;                    // section score threshold for MANIFEST
+    float awake_s = -0.6f;                       // section score threshold for AWAKE
+    float ceiling = 0.35f;
+
+    // Accelerando (local tempo trend)
+    float rt_win_s = 10.0f, rt_hop_s = 2.0f, rt_sep_s = 12.0f;
+    int rt_bpo = 24;                             // bins per octave
+    float rt_f0 = 0.8f, rt_f1 = 12.0f;           // Hz range of the modulation spectrum
+    int rt_maxshift = 10;
+    float rt_span_s = 12.0f, rt_dead = 0.06f, rt_scale = 0.06f, rt_pos = 0.04f, rt_min_run_s = 24.0f;
+    float w_acc = 0.30f;                         // weight of the rate trend in the intensity
+    float acc_r = 0.15f;                         // rate trend that counts as an accelerando in the build cue
+
+    // Peak guarantee
+    bool peak_on = true;
+    float peak_sd = 1.0f, peak_sd_floor = 0.15f, peak_db = 1.5f;
+
+    // Decision margin on the climax / soft / build rules
+    float margin = 0.04f;
+
+    // Runtime (design 14)
+    float rise_beats = 1.0f;         // plan state rise time, in beats
+    float fall_beats = 2.0f;
+    float surge_fall_bars = 2.0f;
+    float plan_mix = 0.6f;           // weight of the plan state against the live drive
+    float reveal_lead_beats = 0.5f;  // the reveal starts this long before the planned bar edge
+};
+
 struct Params {
     // Exposed through grwave_set_param.
     float attack_s = 0.012f;
@@ -181,6 +249,7 @@ struct Params {
     ActivationParams act;
     ContestParams contest;
     ShowParams show;
+    SongMapParams songmap;
 };
 
 constexpr int kDefaultWindow = 2048;

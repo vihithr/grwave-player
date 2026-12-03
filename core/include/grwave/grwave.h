@@ -8,7 +8,9 @@
 #ifndef GRWAVE_GRWAVE_H
 #define GRWAVE_GRWAVE_H
 
-#define GRWAVE_ABI_VERSION      4   /* v4 adds the face calls; v1..v3 calls unchanged */
+#define GRWAVE_ABI_VERSION      5   /* v5 adds the song map calls; v1..v4 calls unchanged */
+#define GRWAVE_SONGMAP_CHUNK        16384
+#define GRWAVE_SONGMAP_MAX_SECTIONS 128
 #define GRWAVE_OVERVIEW_MAX_POINTS 1024
 #define GRWAVE_PLAYLIST_BYTES   16384
 #define GRWAVE_PLAYLIST_MAX_ITEMS 256
@@ -86,9 +88,29 @@ void        grwave_playlist_show(grwave_ctx*, int index);
 /* Canvas click mapping at CSS px (x, y) for the current viewport:
  * [kind 0 none / 1 track / 2 seek / 3 page / 4 add (the + SUMMON cell), index (track index, or page delta +-1), t (seek 0..1)]. */
 const float* grwave_hit_test(grwave_ctx*, float x_css, float y_css);
-/* Debug / verification: 10 floats, valid until the next call:
- * [low_hit, low_hold, env_l, env_r, bpm, bpm_conf, beat_phase, state 0..3, reveal 0..1, surge 0..1]. */
+/* Debug / verification: 20 floats, valid until the next call:
+ * [low_hit, low_hold, env_l, env_r, bpm, bpm_conf, beat_phase, state 0..3, reveal 0..1, surge 0..1,
+ *  map_conf, section (label id or -1), section_t, bars_to_climax (-1 none), anticip, bpm_map, climax_index,
+ *  climax_count, hold_bars_left (-1 outside POSSESSED), songmap builder state (0 none, 1 feeding, 2 finalizing, 3 done, 4 failed)]. */
 const float* grwave_debug_features(grwave_ctx*);
+
+/* ABI v5 (Phase 2d): the song map. The host decodes a track and feeds it in chunks; the core analyses it into a
+ * bar grid, labelled sections and an activation plan. The map and its builder survive grwave_reset() and are
+ * dropped by _begin / _clear.
+ * _begin(sample_rate, duration_s): 0 ok, <0 bad arguments or track too long (> 30 min). Allocates the work buffers.
+ * _buffer(channel 0/1): core-owned, GRWAVE_SONGMAP_CHUNK floats; write up to that many frames, then _feed(frames).
+ * _step(work_units): after the last feed; >0 call again, 0 done, <0 failed.
+ * _info: 9 floats [state (0 idle, 1 feeding, 2 finalizing, 3 done, 4 failed), bpm, conf, locked 0/1, bars,
+ *   sections, climaxes, possessed_share, duration_s] (zeros while there is no valid map).
+ * _sections: n_sections x [t0_s, t1_s, label (0 INTRO, 1 VERSE, 2 LIFT, 3 BUILD, 4 CLIMAX, 5 BREAK, 6 OUTRO),
+ *   score, bars], at most GRWAVE_SONGMAP_MAX_SECTIONS; valid until the next call. */
+int          grwave_songmap_begin(grwave_ctx*, int sample_rate, float duration_s);
+float*       grwave_songmap_buffer(grwave_ctx*, int channel);
+void         grwave_songmap_feed(grwave_ctx*, int frames);
+int          grwave_songmap_step(grwave_ctx*, int work_units);
+void         grwave_songmap_clear(grwave_ctx*);
+const float* grwave_songmap_info(grwave_ctx*);
+const float* grwave_songmap_sections(grwave_ctx*);
 
 #ifdef __cplusplus
 }

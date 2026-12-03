@@ -3,6 +3,7 @@
 
 import { STATE } from './audio/engine.js';
 import { OVERVIEW_POINTS, computeOverviewAsync } from './audio/overview.js';
+import { createSongMapJob, runSongMapJob } from './audio/songmap.js';
 
 export class Player {
   constructor({ engine, core, playlist }) {
@@ -16,6 +17,9 @@ export class Player {
     this._listeners = new Set();
     this._messageListeners = new Set();
     this._playlistKey = '';
+    this._songMapJob = null;
+    this._songMap = null;
+    this._songMapEnd = 'idle';
     engine.onEnded = () => this._onEnded();
     this._pushPlaylist();
   }
@@ -45,12 +49,12 @@ export class Player {
     core.setPlaylist(items.map((it) => ({ title: it.title, duration: it.duration || 0 })), this.index);
   }
 
-  /** Cached overview for the loaded track, else compute it in slices and send it once. */
+  /** Cached overview for the loaded track, else compute it in slices and send it once. Resolves when settled. */
   _pushOverview(item, buffer, token) {
     const core = this.core;
-    if (typeof core.setOverview !== 'function' || !item || !buffer) return;
-    if (item.overview) { core.setOverview(item.overview, OVERVIEW_POINTS); return; }
-    computeOverviewAsync(buffer, OVERVIEW_POINTS, { cancelled: () => token !== this._token })
+    if (typeof core.setOverview !== 'function' || !item || !buffer) return Promise.resolve();
+    if (item.overview) { core.setOverview(item.overview, OVERVIEW_POINTS); return Promise.resolve(); }
+    return computeOverviewAsync(buffer, OVERVIEW_POINTS, { cancelled: () => token !== this._token })
       .then((peaks) => {
         if (!peaks) return;
         item.overview = peaks;
@@ -59,10 +63,49 @@ export class Player {
       .catch(() => {});
   }
 
+  // -- song map -----------------------------------------------------------
+  // After the overview, the decoded buffer is streamed to the core's song-map builder in idle time (4 ms slices).
+  // Playback never waits for it; until the map is ready the core runs its fallback machine. Data only: nothing is drawn.
+
+  /** {info, sections} once the job is done; null before, after a cancel or a failure. */
+  get songMap() { return this._songMap; }
+  /** 'idle' | 'running' | 'done' | 'failed' | 'cancelled' (the job's state, for the debug surface). */
+  get songMapState() { return this._songMapJob ? this._songMapJob.state : this._songMapEnd; }
+
+  /** Cancel a running job and drop the core's map (track change / stop / removal / new load). */
+  _cancelSongMap() {
+    const job = this._songMapJob;
+    this._songMapJob = null;
+    this._songMap = null;
+    this._songMapEnd = 'idle';
+    if (job) job.cancel();
+    if (typeof this.core.songmapClear === 'function') this.core.songmapClear();
+  }
+
+  _startSongMap(buffer, token) {
+    const core = this.core;
+    if (typeof core.songmapBegin !== 'function' || !buffer) return;
+    if (token !== this._token || this.engine.buffer !== buffer) return;
+    this._cancelSongMap();
+    const job = createSongMapJob(buffer, core);
+    this._songMapJob = job;
+    runSongMapJob(job).then((state) => {
+      if (this._songMapJob !== job) return;
+      this._songMapJob = null;
+      this._songMapEnd = state;
+      if (state === 'done') this._songMap = { info: core.songmapInfo(), sections: core.songmapSections() || [] };
+    }).catch(() => { if (this._songMapJob === job) { this._songMapJob = null; this._songMapEnd = 'failed'; } });
+  }
+
+  /** Overview first, then the song map. */
+  _analyse(item, buffer, token) {
+    this._pushOverview(item, buffer, token).then(() => this._startSongMap(buffer, token));
+  }
+
   /** Re-send everything the core holds from the host (the core was re-created or reset). */
   syncCore() {
     this._pushPlaylist(true);
-    if (this.engine.buffer) this._pushOverview(this.current, this.engine.buffer, this._token);
+    if (this.engine.buffer) this._analyse(this.current, this.engine.buffer, this._token);
   }
   notify(text, kind = 'info') { for (const fn of this._messageListeners) fn(text, kind); }
 
@@ -97,6 +140,8 @@ export class Player {
     }
     if (this.engine.buffer) {
       this.engine.play();
+      // stop() cancels the job but keeps the buffer: restart the analysis for the replay.
+      if (!this._songMapJob && !this._songMap && this._songMapEnd !== 'failed') this._startSongMap(this.engine.buffer, this._token);
       this._emit();
     } else {
       this.playIndex(this.index);
@@ -114,6 +159,7 @@ export class Player {
 
   stop() {
     this._token++;
+    this._cancelSongMap();
     this.loading = false;
     this.engine.stop();
     this.core.reset();
@@ -186,6 +232,7 @@ export class Player {
       return;
     }
     this.cue = -1;
+    this._cancelSongMap();
     this.engine.unload();
     this.core.reset();
     this.index = i;
@@ -205,7 +252,7 @@ export class Player {
     this.loading = false;
     this.engine.load(buffer);
     if (autoplay) this.engine.play();
-    this._pushOverview(item, buffer, token);
+    this._analyse(item, buffer, token);
     this._emit();
   }
 
@@ -216,6 +263,7 @@ export class Player {
     if (wasCurrent) {
       this._token++;
       this.loading = false;
+      this._cancelSongMap();
       this.engine.unload();
       this.core.reset();
     }
@@ -232,6 +280,7 @@ export class Player {
     if (this.current?.kind !== 'demo') {
       this._token++;
       this.loading = false;
+      this._cancelSongMap();
       this.engine.unload();
       this.core.reset();
       this.index = 0;

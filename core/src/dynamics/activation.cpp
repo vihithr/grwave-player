@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "analysis/songmap.h"
 #include "render/geom.h"
 
 namespace grwave {
@@ -13,6 +14,12 @@ namespace {
 float sane(float v) { return std::isfinite(v) ? unit(v) : 0.0f; }
 
 float follow_alpha(float dt, float tau) { return tau > 1e-4f ? 1.0f - std::exp(-dt / tau) : 1.0f; }
+
+const SongMapParams kDefaultSongMapParams{};
+
+// The plan's state bands for the live drive (design 7.2): DORMANT 0-0.2, AWAKE 0.2-0.48, MANIFEST 0.48-0.7, POSSESSED 0.7-1.
+const float kBandLo[4] = {0.0f, 0.2f, 0.48f, 0.7f};
+const float kBandHi[4] = {0.2f, 0.48f, 0.7f, 1.0f};
 
 }  // namespace
 
@@ -45,10 +52,16 @@ void Activation::reset() {
     flash_t_ = 0.0f;
     flash_gap_ = 0.0f;
     reveal_[0] = reveal_[1] = 0.0f;
+    plan_on_ = false;
+    prev_pos_ = -1.0f;
+    pm_bar_ = -1;
+    pm_state_ = kDormant;
+    surge_lin_ = snap_t_ = plan_lvl_ = anticip_s_ = 0.0f;
 }
 
 void Activation::step(const float* bands, const float* levels, float dt, bool playing, bool reduced_motion,
-                      const ActivationParams& p, float phrase_lift, float position_s, float duration_s) {
+                      const ActivationParams& p, float phrase_lift, float position_s, float duration_s,
+                      const SongMapParams* sm) {
     if (!(dt >= 0.0f)) dt = 0.0f;   // also catches NaN
     if (dt > kMaxDt) dt = kMaxDt;
     cur_dur_ = std::isfinite(duration_s) && duration_s > 0.0f ? duration_s : 0.0f;
@@ -56,7 +69,169 @@ void Activation::step(const float* bands, const float* levels, float dt, bool pl
     prof_hold_t_ = prof_hold_ ? p.profile_top_hold_s : maxf(0.0f, prof_hold_t_ - dt);
     prof_top_t_ = prof_top_ ? p.profile_top_hold_s : maxf(0.0f, prof_top_t_ - dt);   // the loudest section is held for a moment
     update_signals(bands, levels, dt, playing, p, std::isfinite(phrase_lift) ? clampf(phrase_lift, 0.0f, 1.0f) : 0.5f);
-    update_machine(dt, playing, reduced_motion, p);
+    const SongMap* m = songmap_;
+    const bool use_plan = m && m->valid && m->n_bars > 0 && std::isfinite(position_s) && position_s >= 0.0f &&
+                          std::isfinite(duration_s) && duration_s > 0.0f &&
+                          std::fabs(duration_s - m->duration_s) <= maxf(0.5f, 0.01f * m->duration_s);
+    if (use_plan) {
+        update_plan(*m, sm ? *sm : kDefaultSongMapParams, dt, playing, reduced_motion, p, position_s, !plan_on_);
+        plan_on_ = true;
+        prev_pos_ = position_s;
+    } else {
+        if (plan_on_) { clear_plan_outputs(); plan_on_ = false; }   // the live machine carries on from the last plan state
+        update_machine(dt, playing, reduced_motion, p);
+    }
+}
+
+// ---- Song map: the plan drives the state ------------------------------------------------------------------------
+
+void Activation::clear_plan_outputs() {
+    out_.section = -1;
+    out_.section_t = 0.0f;
+    out_.bars_to_climax = -1;
+    out_.anticip = 0.0f;
+    out_.map_conf = 0.0f;
+    out_.bpm_map = 0.0f;
+    out_.climax_index = 0;
+    out_.climax_count = 0;
+    out_.hold_bars_left = -1;
+    pm_bar_ = -1;
+}
+
+// The state comes from the plan only (bar_state of the bar under the playhead, so it changes at bar edges); the live
+// signals still shape drive and onset. shortcut: the plan level maps bar_i linearly (z 0 = band middle, +-2 = band
+// edges); re-tune with real maps.
+void Activation::update_plan(const SongMap& m, const SongMapParams& sm, float dt, bool playing, bool reduced_motion,
+                             const ActivationParams& p, float position_s, bool takeover) {
+    const int bar = m.bar_at(position_s);
+    const int prev_state = pm_state_;
+    const float beat = (m.locked && std::isfinite(m.bpm) && m.bpm > 20.0f) ? 60.0f / m.bpm : 0.5f;
+    float barlen = m.bar_t[bar + 1] - m.bar_t[bar];
+    if (!(barlen > 0.05f)) barlen = 4.0f * beat;
+    const float since_edge = position_s - m.bar_t[bar];
+    const int plan_state = m.bar_state[bar] > kPossessed ? kPossessed : static_cast<int>(m.bar_state[bar]);
+
+    const float delta = position_s - prev_pos_;
+    const bool seek = !takeover && (delta > 0.5f || delta < -0.05f);
+    bool edge = false;
+    if (takeover) {
+        pm_bar_ = bar;
+        pm_state_ = burst_ ? kPossessed : base_;   // the old machine keeps its state until the next bar edge
+        surge_lin_ = out_.surge;
+    } else if (seek) {
+        pm_bar_ = bar;
+        pm_state_ = plan_state;
+        snap_t_ = 0.2f;
+    } else if (bar != pm_bar_) {
+        pm_bar_ = bar;
+        pm_state_ = plan_state;
+        edge = true;
+    }
+    snap_t_ = maxf(0.0f, snap_t_ - dt);
+    const bool snap = snap_t_ > 0.0f;
+
+    // Reveal: eases towards the state of the NEXT bar once its edge is reveal_lead_beats away.
+    int tgt = pm_state_;
+    if (bar + 1 < m.n_bars && m.bar_t[bar + 1] - position_s <= sm.reveal_lead_beats * beat)
+        tgt = m.bar_state[bar + 1] > kPossessed ? kPossessed : static_cast<int>(m.bar_state[bar + 1]);
+    if (reduced_motion && tgt > kManifest) tgt = kManifest;
+    if (!playing) tgt = kDormant;
+    const float rise_tau = snap ? 0.05f : sm.rise_beats * beat;
+    const float fall_tau = snap ? 0.05f : sm.fall_beats * beat;
+    for (int k = 0; k < 2; ++k) {
+        const float want = tgt >= kAwake + k ? 1.0f : 0.0f;
+        reveal_[k] += (want - reveal_[k]) * follow_alpha(dt, want > reveal_[k] ? rise_tau : fall_tau);
+    }
+
+    // Surge: rises over rise_beats, falls over surge_fall_bars (1 bar when the plan leaves POSSESSED for MANIFEST).
+    const bool poss = playing && !reduced_motion && pm_state_ == kPossessed;
+    if (reduced_motion) {
+        surge_lin_ = 0.0f;
+    } else if (poss) {
+        surge_lin_ = minf(1.0f, surge_lin_ + dt / (snap ? 0.15f : maxf(sm.rise_beats * beat, 1e-3f)));
+    } else {
+        const float bars = pm_state_ == kManifest ? 1.0f : sm.surge_fall_bars;
+        surge_lin_ = maxf(0.0f, surge_lin_ - dt / (snap ? 0.15f : maxf(bars * barlen, 1e-3f)));
+    }
+
+    // Flash: only on the climax downbeat entering POSSESSED, or a seek that lands within 1/4 beat after it.
+    flash_gap_ = maxf(0.0f, flash_gap_ - dt);
+    flash_t_ = maxf(0.0f, flash_t_ - dt);
+    const bool entered = edge && pm_state_ == kPossessed && prev_state != kPossessed;
+    const bool landed = seek && pm_state_ == kPossessed && since_edge <= 0.25f * beat &&
+                        (bar == 0 || m.bar_state[bar - 1] != kPossessed);
+    if (playing && !reduced_motion && (entered || landed) && flash_gap_ <= 0.0f) {
+        flash_t_ = p.flash_s;
+        flash_gap_ = p.flash_gap_s;
+    }
+
+    // State out. A pause lets the state fall with the reveals (as the live machine does); reduced motion caps at MANIFEST.
+    int eff = pm_state_;
+    if (reduced_motion && eff > kManifest) eff = kManifest;
+    if (!playing) {
+        if (eff > kManifest) eff = kManifest;
+        if (reveal_[1] < 0.5f && eff > kAwake) eff = kAwake;
+        if (reveal_[0] < 0.5f) eff = kDormant;
+    }
+    // Keep the live machine in step so a fall back to it (map dropped, duration mismatch) does not jump.
+    base_ = eff;
+    burst_ = holding_ = false;
+    dwell_ = 0.0f;
+    climax_ = cooldown_ = 0.0f;
+
+    // Live modulation inside the state: drive = plan_mix * plan_level + (1 - plan_mix) * live.
+    const float bi = std::isfinite(m.bar_i[bar]) ? m.bar_i[bar] : 0.0f;
+    const float u = clamp01(0.5f + 0.25f * bi);
+    const float lvl = kBandLo[pm_state_] + (kBandHi[pm_state_] - kBandLo[pm_state_]) * u;
+    const float an = std::isfinite(m.bar_anticip[bar]) ? clamp01(m.bar_anticip[bar]) : 0.0f;
+    if (takeover || seek) {
+        plan_lvl_ = lvl;
+        anticip_s_ = an;
+    } else {
+        plan_lvl_ += (lvl - plan_lvl_) * follow_alpha(dt, 0.25f);
+        anticip_s_ += (an - anticip_s_) * follow_alpha(dt, 0.25f);
+    }
+    const float mix = clamp01(sm.plan_mix);
+    out_.drive = playing ? unit(mix * plan_lvl_ + (1.0f - mix) * out_.drive) : 0.0f;
+
+    out_.state = eff;
+    out_.reveal_awake = reveal_[0];
+    out_.reveal_manifest = reveal_[1];
+    out_.surge = smooth01(surge_lin_);
+    out_.flash = flash_t_ > 0.0f ? flash_t_ / p.flash_s : 0.0f;
+    out_.cooldown = 0.0f;
+    out_.profile = prof_level_;
+    out_.profile_conf = prof_conf_;
+    out_.profile_top = prof_top_t_ > 0.0f ? 1.0f : 0.0f;
+    out_.profile_range_db = prof_range_db_;
+
+    const int si = m.section_at(position_s);
+    out_.section = si >= 0 ? m.sections[si].label : -1;
+    out_.section_t = 0.0f;
+    if (si >= 0) {
+        const float len = m.sections[si].t1 - m.sections[si].t0;
+        out_.section_t = len > 1e-3f ? clamp01((position_s - m.sections[si].t0) / len) : 0.0f;
+    }
+    const int nbc = m.next_climax_bar(bar);
+    out_.bars_to_climax = nbc >= 0 && nbc <= 32 ? nbc : -1;
+    out_.anticip = anticip_s_;
+    out_.map_conf = m.locked ? 1.0f : 0.5f;
+    out_.bpm_map = std::isfinite(m.bpm) && m.bpm > 0.0f ? m.bpm : 0.0f;
+    int ci = 0;
+    for (int i = 0; i < m.n_sections; ++i)
+        if (m.sections[i].label == kSecClimax && m.sections[i].bar0 <= bar) ++ci;
+    out_.climax_index = ci;
+    out_.climax_count = m.climax_count;
+    out_.hold_bars_left = -1;
+    if (eff == kPossessed) {
+        for (int i = 0; i < m.n_regions; ++i)
+            if (bar >= m.regions[i].bar0 && bar < m.regions[i].bar1) { out_.hold_bars_left = m.regions[i].bar1 - bar; break; }
+        if (out_.hold_bars_left < 0) {
+            int n = 0;
+            while (bar + n < m.n_bars && m.bar_state[bar + n] == kPossessed) ++n;
+            out_.hold_bars_left = n;
+        }
+    }
 }
 
 // ---- Song lifecycle profile -------------------------------------------------------------------------------------

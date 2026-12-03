@@ -15,6 +15,8 @@ using namespace grwave;
 static_assert(GRWAVE_BAND_COUNT == kBandCount, "band count mismatch");
 static_assert(GRWAVE_OVERVIEW_MAX_POINTS == face::kOverviewMaxPoints, "overview size mismatch");
 static_assert(GRWAVE_PLAYLIST_BYTES == face::kPlaylistBytes, "playlist size mismatch");
+static_assert(GRWAVE_SONGMAP_CHUNK == kSongMapChunk, "song map chunk mismatch");
+static_assert(GRWAVE_SONGMAP_MAX_SECTIONS == kSongMapMaxSections, "song map sections mismatch");
 static_assert(GRWAVE_PLAYLIST_MAX_ITEMS == face::kPlaylistMaxItems, "playlist items mismatch");
 
 namespace {
@@ -42,6 +44,7 @@ grwave_ctx::grwave_ctx(int sr, int n)
     afterimage.reset();
     feat.band = ballistics.bands();
     features.reset(feat);
+    activation.set_songmap(&songmap.result());
     reset_scene();
 }
 
@@ -300,7 +303,7 @@ void grwave_frame(grwave_ctx* ctx, float dt, int state) {
                        ctx->position_s);
     if (state == 0) ctx->activation.reset();   // stopped: snap to DORMANT, clear every envelope
     else ctx->activation.step(ctx->ballistics.bands(), lv, dt, playing, p.reduced_motion, p.act, ctx->feat.phrase_lift,
-                              ctx->position_s, ctx->duration_s);
+                              ctx->position_s, ctx->duration_s, &p.songmap);
     // ---- end P-B block
     const ActivationOut& ao = ctx->activation.out();
     ctx->contest.step(dt, ao.onset, ao.energy, playing, p.reduced_motion, p.contest);
@@ -343,7 +346,7 @@ void grwave_frame(grwave_ctx* ctx, float dt, int state) {
     f.contest_period_s = ctx->contest.period();
     f.text_sink = ctx->text_sink;
     f.feat = &ctx->feat;
-
+    f.songmap = ctx->songmap.state() == kSongMapDone && ctx->songmap.result().valid ? &ctx->songmap.result() : nullptr;
     DrawList& dl = ctx->drawlist;
     dl.begin();
     build_stage(ctx, f, dt);
@@ -434,9 +437,13 @@ void grwave_playlist_show(grwave_ctx* ctx, int index) {
 const float* grwave_debug_features(grwave_ctx* ctx) {
     if (!ctx) return nullptr;
     const Features& f = ctx->feat;
-    const float v[10] = {f.low_hit, f.low_hold, f.env_l, f.env_r, f.bpm, f.bpm_conf, f.beat_phase,
-                         ctx->act_abi[0], ctx->act_abi[1], ctx->act_abi[2]};
-    for (int i = 0; i < 10; ++i) ctx->debug_abi[i] = finite(v[i]) ? v[i] : 0.0f;
+    const ActivationOut& ao = ctx->activation.out();
+    const float v[20] = {f.low_hit, f.low_hold, f.env_l, f.env_r, f.bpm, f.bpm_conf, f.beat_phase,
+                         ctx->act_abi[0], ctx->act_abi[1], ctx->act_abi[2],
+                         ao.map_conf, static_cast<float>(ao.section), ao.section_t, static_cast<float>(ao.bars_to_climax),
+                         ao.anticip, ao.bpm_map, static_cast<float>(ao.climax_index), static_cast<float>(ao.climax_count),
+                         static_cast<float>(ao.hold_bars_left), static_cast<float>(ctx->songmap.state())};
+    for (int i = 0; i < 20; ++i) ctx->debug_abi[i] = finite(v[i]) ? v[i] : 0.0f;
     return ctx->debug_abi;
 }
 
@@ -451,6 +458,56 @@ const float* grwave_hit_test(grwave_ctx* ctx, float x, float y) {
     ctx->hit_abi[1] = static_cast<float>(h.index);
     ctx->hit_abi[2] = h.t;
     return ctx->hit_abi;
+}
+
+// ---- ABI v5 (Phase 2d): the song map ------------------------------------------------------------------
+int grwave_songmap_begin(grwave_ctx* ctx, int sample_rate, float duration_s) {
+    if (!ctx || !finite(duration_s)) return -1;
+    ctx->songmap.set_params(ctx->params.songmap);
+    return ctx->songmap.begin(sample_rate, duration_s);
+}
+
+float* grwave_songmap_buffer(grwave_ctx* ctx, int channel) { return ctx ? ctx->songmap.buffer(channel) : nullptr; }
+
+void grwave_songmap_feed(grwave_ctx* ctx, int frames) {
+    if (ctx) ctx->songmap.feed(frames);
+}
+
+int grwave_songmap_step(grwave_ctx* ctx, int work_units) { return ctx ? ctx->songmap.step(work_units) : -1; }
+
+void grwave_songmap_clear(grwave_ctx* ctx) {
+    if (ctx) ctx->songmap.clear();
+}
+
+const float* grwave_songmap_info(grwave_ctx* ctx) {
+    if (!ctx) return nullptr;
+    const SongMap& m = ctx->songmap.result();
+    float* o = ctx->songmap_info;
+    o[0] = static_cast<float>(ctx->songmap.state());
+    o[1] = m.valid ? m.bpm : 0.0f;
+    o[2] = m.valid ? m.conf : 0.0f;
+    o[3] = m.valid && m.locked ? 1.0f : 0.0f;
+    o[4] = m.valid ? static_cast<float>(m.n_bars) : 0.0f;
+    o[5] = m.valid ? static_cast<float>(m.n_sections) : 0.0f;
+    o[6] = m.valid ? static_cast<float>(m.climax_count) : 0.0f;
+    o[7] = m.valid ? m.share : 0.0f;
+    o[8] = m.valid ? m.duration_s : 0.0f;
+    for (int i = 1; i < 9; ++i) if (!finite(o[i])) o[i] = 0.0f;
+    return o;
+}
+
+const float* grwave_songmap_sections(grwave_ctx* ctx) {
+    if (!ctx) return nullptr;
+    const SongMap& m = ctx->songmap.result();
+    const int n = m.valid ? (m.n_sections < kSongMapMaxSections ? m.n_sections : kSongMapMaxSections) : 0;
+    for (int i = 0; i < n; ++i) {
+        const SongMapSection& s = m.sections[i];
+        float* o = ctx->songmap_sections + 5 * i;
+        o[0] = s.t0; o[1] = s.t1; o[2] = static_cast<float>(s.label); o[3] = s.score;
+        o[4] = static_cast<float>(s.bar1 - s.bar0);
+        for (int k = 0; k < 5; ++k) if (!finite(o[k])) o[k] = 0.0f;
+    }
+    return ctx->songmap_sections;
 }
 
 }  // extern "C"

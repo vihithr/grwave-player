@@ -40,6 +40,11 @@ set(GRWAVE_CORE_SOURCES
   core/src/costumes/forms_field.cpp
   core/src/analysis/features.cpp
   core/src/analysis/tempo.cpp
+  core/src/analysis/songmap.cpp
+  core/src/analysis/songmap_frames.cpp
+  core/src/analysis/songmap_rhythm.cpp
+  core/src/analysis/songmap_bars.cpp
+  core/src/analysis/songmap_sections.cpp
   core/src/layouts/stage.cpp
   core/src/layouts/face.cpp
   core/src/costumes/forms_wing.cpp
@@ -141,10 +146,32 @@ if(GRWAVE_BUILD_TESTS)
     tempo_downbeat_follows_the_accented_beat
     tempo_silence_noise_and_pause_do_not_lock_or_drift
     tempo_coasts_through_a_breakdown_and_stays_in_phase
+    songmap_pod_helpers_bar_section_and_climax_lookup
+    songmap_builder_state_machine_with_the_stub
+    songmap_abi_round_trip_and_survives_reset
+    songmap_analysis_tempo_beat_phase_and_chroma
+    songmap_analysis_chunk_invariance_and_no_allocation
+    songmap_analysis_robust_z_floors_and_rate_trend
+    songmap_sections_riser_drop_and_flat_track
+    songmap_sections_two_climaxes_and_crescendo
+    songmap_sections_one_peak_guarantee_and_accelerando
+    songmap_sections_ceiling_determinism_and_chunk_invariance
+    activation_v2_plan_states_anticipation_and_countdown
+    activation_v2_possessed_flash_hold_and_seek
+    activation_v2_without_a_usable_map_equals_the_live_machine
+    activation_v2_reduced_motion_pause_reset_and_flash_rate
+    activation_v2_frame_rate_independent_nan_safe_and_fast
   )
   foreach(t IN LISTS GRWAVE_TEST_NAMES)
     add_test(NAME ${t} COMMAND grwave_tests ${t})
   endforeach()
+  # Offline analysis driver (node grwave_songmap_cli.js file.f32 rate), for the song map stage comparison.
+  add_executable(grwave_songmap_cli core/tools/songmap_cli.cpp)
+  target_link_libraries(grwave_songmap_cli PRIVATE grwave_core)
+  target_include_directories(grwave_songmap_cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/src)
+  if(EMSCRIPTEN)
+    target_link_options(grwave_songmap_cli PRIVATE -sENVIRONMENT=node -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1 -sEXIT_RUNTIME=1)
+  endif()
   # The whole runner once more, so tests not named above (per-scene files) also gate ctest.
   add_test(NAME all_core_tests COMMAND grwave_tests)
 endif()

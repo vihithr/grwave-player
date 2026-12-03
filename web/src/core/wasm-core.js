@@ -38,6 +38,8 @@ const ACTIVATION_FLOATS = 8;
 const STAGE_FLOATS = 5;
 const SHOW_FLOATS = 9;
 const OVERVIEW_MAX_POINTS = 1024;
+const SONGMAP_CHUNK = 16384;        // GRWAVE_SONGMAP_CHUNK
+const SONGMAP_MAX_SECTIONS = 128;   // GRWAVE_SONGMAP_MAX_SECTIONS
 const PLAYLIST_BYTES = 16384;
 const PLAYLIST_MAX_ITEMS = 256;
 const HIT_KINDS = ['none', 'track', 'seek', 'page', 'add'];
@@ -303,14 +305,83 @@ export class WasmCore {
     return { kind: HIT_KINDS[h[p] | 0] || 'none', index: h[p + 1] | 0, t: h[p + 2] };
   }
 
-  /** Debug: {low_hit, low_hold, env_l, env_r, bpm, bpm_conf, beat_phase, state, reveal, surge}; null when absent. */
+  // -- ABI v5: the song map. No-ops (-1 / null) on an older module. ----
+
+  get hasV5() {
+    const m = this.m;
+    return typeof m._grwave_songmap_begin === 'function' && typeof m._grwave_songmap_buffer === 'function'
+      && typeof m._grwave_songmap_feed === 'function' && typeof m._grwave_songmap_step === 'function'
+      && typeof m._grwave_songmap_clear === 'function' && typeof m._grwave_songmap_info === 'function'
+      && typeof m._grwave_songmap_sections === 'function';
+  }
+
+  /** 0 ok, <0 refused (bad arguments, track too long, no song-map support). Drops any previous map. */
+  songmapBegin(sampleRate, durationS) {
+    return this.hasV5 ? this.m._grwave_songmap_begin(this.ctx, sampleRate | 0, durationS) : -1;
+  }
+
+  /** Float32Array view of the core's chunk buffer for channel 0/1 (SONGMAP_CHUNK floats), or null. Fetch per chunk. */
+  songmapBuffer(ch) {
+    if (!this.hasV5) return null;
+    const p = this.m._grwave_songmap_buffer(this.ctx, ch ? 1 : 0) >> 2;
+    return p ? this.m.HEAPF32.subarray(p, p + SONGMAP_CHUNK) : null;
+  }
+
+  songmapFeed(frames) {
+    if (this.hasV5) this.m._grwave_songmap_feed(this.ctx, frames | 0);
+  }
+
+  /** >0 call again, 0 done, <0 failed. */
+  songmapStep(units) {
+    return this.hasV5 ? this.m._grwave_songmap_step(this.ctx, units | 0) : -1;
+  }
+
+  songmapClear() {
+    if (this.hasV5) this.m._grwave_songmap_clear(this.ctx);
+  }
+
+  /** {state, bpm, conf, locked, bars, sections, climaxes, share, duration}; null on an older module. */
+  songmapInfo() {
+    if (!this.hasV5) return null;
+    const p = this.m._grwave_songmap_info(this.ctx) >> 2;
+    const h = this.m.HEAPF32;
+    return {
+      state: h[p], bpm: h[p + 1], conf: h[p + 2], locked: h[p + 3], bars: h[p + 4],
+      sections: h[p + 5], climaxes: h[p + 6], share: h[p + 7], duration: h[p + 8],
+    };
+  }
+
+  /** [{t0, t1, label 0..6, score, bars}] copied out of the heap; [] when there is no map. */
+  songmapSections() {
+    if (!this.hasV5) return [];
+    const info = this.songmapInfo();
+    const n = info ? Math.min(info.sections | 0, SONGMAP_MAX_SECTIONS) : 0;
+    const p = this.m._grwave_songmap_sections(this.ctx) >> 2;
+    const h = this.m.HEAPF32;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const o = p + i * 5;
+      out.push({ t0: h[o], t1: h[o + 1], label: h[o + 2] | 0, score: h[o + 3], bars: h[o + 4] });
+    }
+    return out;
+  }
+
+  /**
+   * Debug: {low_hit, low_hold, env_l, env_r, bpm, bpm_conf, beat_phase, state, reveal, surge,
+   * mapConf, section, sectionT, barsToClimax, anticip, bpmMap, climaxIndex, climaxCount, holdBarsLeft, mapState};
+   * null when absent. The last ten come from an ABI v5 core (20 floats); an older core has 10, so they read as 0.
+   */
   debugFeatures() {
     if (typeof this.m._grwave_debug_features !== 'function') return null;
     const p = this.m._grwave_debug_features(this.ctx) >> 2;
     const h = this.m.HEAPF32;
+    const v5 = this.hasV5;
+    const x = (i) => (v5 ? h[p + i] : 0);
     return {
       low_hit: h[p], low_hold: h[p + 1], env_l: h[p + 2], env_r: h[p + 3], bpm: h[p + 4],
       bpm_conf: h[p + 5], beat_phase: h[p + 6], state: h[p + 7], reveal: h[p + 8], surge: h[p + 9],
+      mapConf: x(10), section: x(11), sectionT: x(12), barsToClimax: x(13), anticip: x(14),
+      bpmMap: x(15), climaxIndex: x(16), climaxCount: x(17), holdBarsLeft: x(18), mapState: x(19),
     };
   }
 
