@@ -30,10 +30,13 @@
     g.engine.pause();
     const item = g.player.current;
     for (let k = 0; k < 300 && !item.overview; k++) await sleep(50);
+    // the song map (per-track section analysis) runs on idle callbacks; wait so activation uses it
+    const smDone = () => ['done', 'failed', 'cancelled'].includes(g.player.songMapState);
+    for (let k = 0; k < 600 && !smDone(); k++) await sleep(50);
     const b = g.engine.buffer;
     R.idx = i; R.L = b.getChannelData(0); R.R = b.numberOfChannels > 1 ? b.getChannelData(1) : R.L;
     R.sr = b.sampleRate; R.dur = b.duration; R.title = g.player.title; R.t = 0;
-    return { i, title: R.title, sr: R.sr, dur: R.dur, overview: !!item.overview };
+    return { i, title: R.title, sr: R.sr, dur: R.dur, overview: !!item.overview, songMap: g.player.songMapState };
   };
 
   R.fill = (t) => {

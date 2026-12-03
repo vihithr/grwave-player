@@ -2,7 +2,7 @@
 // ffmpeg (H.264 High, CRF 18, 60 fps) -> video.mp4, and writes frames-log.json (per-frame core log).
 // node render.mjs [--from=SEGNAME] [--max=N]   (partial renders for checks write video-part.mp4)
 import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { open, HERE, sleep } from './cdp.mjs';
 import { build, FPS } from './timeline.mjs';
@@ -21,7 +21,8 @@ await ev(`(() => { document.getElementById('ovl').remove(); document.body.classL
 await send('Emulation.setDefaultBackgroundColorOverride', {});
 console.log('overlay', JSON.stringify(await ev(`window.__R.setOverlay('data:image/png;base64,${shot.result.data}')`)));
 
-const outFile = path.join(HERE, maxFrames < 1e9 ? 'video-part.mp4' : 'video.mp4');
+mkdirSync(path.join(HERE, 'out'), { recursive: true });
+const outFile = path.join(HERE, 'out', maxFrames < 1e9 ? 'video-part.mp4' : 'video.mp4');
 const ff = spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'image2pipe', '-c:v', 'png', '-framerate', String(FPS), '-i', '-',
   '-c:v', 'libx264', '-profile:v', 'high', '-preset', 'slow', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', String(FPS),
   '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-movflags', '+faststart', outFile], { stdio: ['pipe', 'inherit', 'inherit'] });
@@ -71,6 +72,6 @@ for (const s of S) {
 }
 ff.stdin.end();
 await new Promise((r) => ff.on('close', r));
-writeFileSync(path.join(HERE, 'frames-log.json'), JSON.stringify(log));
+writeFileSync(path.join(HERE, 'out', 'frames-log.json'), JSON.stringify(log));
 console.log('done', done, 'frames ->', outFile, ((Date.now() - t0) / 1000).toFixed(0) + 's');
 close(); process.exit(0);

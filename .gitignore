@@ -51,6 +51,10 @@ local-audio/
 !web/public/demo/*.ogg
 !web/public/demo/*.wav
 
+# Demo video render workspace (site copy, Chrome profile; outputs go to tools/video/out/)
+tools/video/site/
+tools/video/.profile/
+
 # Env
 .env
 .env.*

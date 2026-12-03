@@ -11,6 +11,11 @@ $inject = '<meta charset="utf-8">' + "`n  <script src=""render-host.js""></scrip
 $html = $html.Replace('<meta charset="utf-8">', $inject)
 [IO.File]::WriteAllText((Join-Path $dst 'web\render.html'), $html, (New-Object Text.UTF8Encoding $false))
 Copy-Item (Join-Path $PSScriptRoot 'render-host.js') (Join-Path $dst 'web\render-host.js') -Force -ErrorAction SilentlyContinue
+# use the exact WASM the live site serves (built by CI from main); keep the local build if offline
+foreach ($f in 'grwave.wasm', 'grwave.js') {
+  try { Invoke-WebRequest "https://vihithr.github.io/grwave-player/wasm/$f" -OutFile (Join-Path $dst "web\wasm\$f") -UseBasicParsing }
+  catch { Write-Host "live $f not reachable, using the local build" }
+}
 Get-ChildItem (Join-Path $dst 'web') | Select-Object Name
 # the "drop your own file" track: self-made with ffmpeg's expression source (theremin line + a kick), 16 s
 $own = Join-Path $dst 'web\own'

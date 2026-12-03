@@ -20,7 +20,7 @@ P.forEach((p, k) => {
   chains.push(`[${k}:a]${f.join(',')}[p${k}]`);
 });
 const mix = `${P.map((_, k) => `[p${k}]`).join('')}amix=inputs=${P.length}:normalize=0:dropout_transition=0,apad,atrim=duration=${total.toFixed(6)}[out]`;
-args.push('-filter_complex', [...chains, mix].join(';'), '-map', '[out]', '-ac', '2', '-ar', String(SR), '-c:a', 'pcm_f32le', path.join(HERE, 'bed.wav'));
+args.push('-filter_complex', [...chains, mix].join(';'), '-map', '[out]', '-ac', '2', '-ar', String(SR), '-c:a', 'pcm_f32le', path.join(HERE, 'out', 'bed.wav'));
 const r = spawnSync('ffmpeg', args, { encoding: 'utf8' });
 if (r.status !== 0) { console.error(r.stderr.slice(0, 2000)); process.exit(1); }
 console.log('bed.wav', total.toFixed(3), 's,', P.length, 'pieces');
