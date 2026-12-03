@@ -3,8 +3,8 @@
 // plan-v3.mjs / cutcheck.mjs read it. Video at 60 fps; track times on the offline beat grids
 // (beatgrid.mjs: Possession 143.293 BPM, Séance 136.695 BPM, Lantern 164.83 BPM).
 export const FPS = 60;
-export const ITEMS = [null, 'mm3-possession-protocol.opus', 'mm3-seance-frequency.opus', 'mm3-lantern-jig.opus'];
-export const TITLES = [null, 'Possession Protocol [AI]', 'Séance Frequency [AI]', 'Lantern Jig [AI]'];
+export const ITEMS = [null, 'mm3-possession-protocol.opus', 'mm3-seance-frequency.opus', 'mm3-lantern-jig.opus', null, null, 'pd-chopin-funeral-march-xenopoulos.opus'];
+export const TITLES = [null, 'Possession Protocol [AI]', 'Séance Frequency [AI]', 'Lantern Jig [AI]', null, null, 'Chopin — Marche funèbre (Xenopoulos, CC0)'];
 // [first downbeat (s), BPM]
 const GRID = { 1: [0.195 + 60 / 143.293, 143.293], 2: [0.21, 136.695], 3: [0.03 + 3 * 60 / 164.83, 164.83] };
 /** Track time of bar k (may be fractional) of playlist item i. */
@@ -97,8 +97,25 @@ function segments() {
       cap(3.5, 5.0, 'END', 'THE TRACK RUNS OUT...')] });
   // 11. natural end -> SIGNAL LOST; bed: Possession's quiet outro from bar 91 to its end
   s.push({ name: 'SIGNAL LOST', cut: 'none', dur: 2.8, ops: [{ op: 'reset' }, { op: 'state', s: 0 }],
-    bed: { i: 1, from: B(1, 91), fadeIn: 1.0, toEnd: true, fadeOut: 2.5 },
+    bed: { i: 1, from: B(1, 91), fadeIn: 1.0, tail: 1.5 },
     caps: [cap(0.3, 2.8, 'LOST', 'SIGNAL LOST.')] });
+  // 12. how it was built: the Kiro side of the project (real repo paths and counts), over a quiet CC0 piano bed
+  const L0 = 160, K = (text, y, at, color = 'ink', px = 10, scale = 2) => ({ text, px, scale, color, y, at, type: 0.5, align: 'l', x: L0 });
+  s.push({ name: 'KIRO', face: false, dur: 16,
+    bed: { i: 6, from: 0, fadeIn: 1.5, toEnd: true, fadeOut: 2.5 },
+    card: { lines: [
+      { text: 'HOW IT WAS BUILT // KIRO CREW', px: 12, scale: 3, color: 'acc', weight: '700', y: 120, at: 0.1, align: 'l', x: L0, bar: true },
+      K('1 lead agent plans, writes contracts, accepts every delivery', 250, 0.8),
+      K('40+ sub-agent runs · up to 4 in parallel · file ownership per stream', 300, 1.6),
+      K('MODEL ROUTING   Opus: aesthetics + hard logic · Sonnet: engineering · Haiku: setup + lookups', 380, 2.6, 'acc'),
+      K('.kiro/steering/  product · architecture · compliance · cpp-core · visual-design', 470, 4.0),
+      K('.kiro/specs/     5 phases · requirements · design (= the contract) · tasks', 520, 5.2),
+      K('.kiro/hooks/     core-boundary-check · guard-kiro-tracked  (same script as CI)', 570, 6.4),
+      K('MEMORY          rules and licence decisions kept across context compaction', 650, 7.8, 'dim'),
+      K('RECOVERY        failed sub-agents resumed, long contexts split into small tasks', 700, 8.8, 'dim'),
+      K('CHECKS          independent QA agent · 134 native tests · frame-exact render', 750, 9.8, 'dim'),
+      K('THE HUMAN       intent, constraints, taste, and ears', 850, 11.2, 'ink', 12, 2),
+    ] } });
   s.push({ name: 'END CARD', face: false, dur: 6.27,
     card: { lines: [
       { text: 'GRʷAVE Player', px: 32, scale: 3, disp: true, weight: '700', y: 190, at: 0.1, bar: true, spacing: 2 },
@@ -109,6 +126,7 @@ function segments() {
       { text: `${MUSIC}: Possession Protocol · Séance Frequency · Lantern Jig`, px: 10, scale: 2, color: 'dim', y: 700, at: 1.4 },
       { text: "Some modules adapted from the author's earlier MIT player. See README Provenance.", px: 10, scale: 2, color: 'dim', y: 750, at: 1.4 },
       { text: 'Rendered frame by frame from the real WASM core. No screen recording.', px: 10, scale: 2, color: 'dim', y: 800, at: 1.4 },
+      { text: 'Piano: Chopin, Marche funèbre (Xenopoulos, CC0)', px: 10, scale: 2, color: 'dim', y: 850, at: 1.4 },
     ] } });
   return s;
 }
