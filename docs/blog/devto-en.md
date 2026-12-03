@@ -7,7 +7,7 @@ cover_image: <COVER_IMAGE_URL>
 
 > This post was written as part of the **Kiroween 2026 hackathon** (Costume Contest category).
 >
-> [GitHub](https://github.com/vihithr/grwave-player) · [Live demo](<LIVE_DEMO_URL>) · [Demo video](<YOUTUBE_URL>) · [Devpost](<DEVPOST_URL>)
+> [GitHub](https://github.com/vihithr/grwave-player) · [Live demo](https://vihithr.github.io/grwave-player/) · [Demo video](<YOUTUBE_URL>) · [Devpost](<DEVPOST_URL>)
 
 ## Where this started: a test, not a product
 

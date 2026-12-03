@@ -8,7 +8,7 @@ cover_image: <COVER_IMAGE_URL>
 > 本文是 **Kiroween 2026 黑客松**（Costume Contest 变装大赛赛道）的参赛文章。
 > *This post was written as part of the Kiroween 2026 hackathon.*
 >
-> [GitHub](https://github.com/vihithr/grwave-player) · [在线体验](<LIVE_DEMO_URL>) · [演示视频](<YOUTUBE_URL>) · [Devpost](<DEVPOST_URL>)
+> [GitHub](https://github.com/vihithr/grwave-player) · [在线体验](https://vihithr.github.io/grwave-player/) · [演示视频](<YOUTUBE_URL>) · [Devpost](<DEVPOST_URL>)
 
 ## 起点：一次测试，而不是一个产品
 

@@ -2,7 +2,7 @@
 
 Category: **Costume Contest**. Bonus: **Bonus Blog Prize** ([blog post](<BLOG_URL>)).
 
-Links: [Live demo](<LIVE_DEMO_URL>) · [Demo video](<YOUTUBE_URL>) · [GitHub](https://github.com/vihithr/grwave-player)
+Links: [Live demo](https://vihithr.github.io/grwave-player/) · [Demo video](<YOUTUBE_URL>) · [GitHub](https://github.com/vihithr/grwave-player)
 
 English first. A Chinese translation follows.
 
