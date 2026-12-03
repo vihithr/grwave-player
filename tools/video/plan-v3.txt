@@ -1,0 +1,31 @@
+# GRwAVE demo cut v3: plan (video time from timeline.mjs; track bars on the beat grids in beatgrid.mjs)
+# Analysis: structure.mjs -> analysis/struct<i>.txt (per bar: RMS, <150 Hz, >4 kHz, spectral flux, kick onsets, novelty = z-scored 2-bar-before/after distance, energy z).
+# video in  out     | scene                | archetype          | track (bars, track s)                     | why here
+0:00.00  0:07.23  | title card           | -                  | Séance Frequency [AI] bars 0-4 (bed)          | 4-bar intro of Séance
+0:07.23  0:10.13  | S-01 TELEMETRY       | C-01               | stopped, Séance bars 4-6 ring out       | DORMANT; Possession bar 0 lands on Séance bar 6
+0:10.75  0:24.15  | S-01 TELEMETRY       | C-01               | Possession Protocol [AI] bars 0-8 (0.61-14.01) | intro bars 0-7 (energy -0.4..-1.1 z, no bass line): calm, so one long shot; the costume wakes DORMANT>AWAKE
+0:24.15  0:30.85  | S-06 GATE            | C-01               | Possession Protocol [AI] bars 8-12 (14.01-20.71) | bar 8 = first drop (novelty 2.92, the highest in the first minute; low band +5 dB): climax scene, MANIFEST>POSSESSED
+0:30.85  0:37.55  | S-08 SPECTRAL RECORD | C-01               | Possession Protocol [AI] bars 12-16 (20.71-27.41) | bar 12 novelty 1.55: the drop dips (12-13) and rebuilds (14-15, kicks 7-8/bar): a build scene
+0:37.55  0:44.25  | S-05 EMF SWEEP       | C-01 WITCHING HOUR | Possession Protocol [AI] bars 16-20 (27.41-34.11) | groove 16-23 starts (steady, novelty <0.7): EMF fits the Western ghost-hunt archetype; one radar turn per bar
+0:44.25  0:50.94  | S-02 CANDLE CIRCLE   | C-02 CALAVERA      | Possession Protocol [AI] bars 20-24 (34.11-40.81) | 4-bar step in the same groove; ofrenda candles for Día de los Muertos
+0:50.94  0:57.64  | S-04 POLYGRAPH       | C-03 TALISMAN      | Possession Protocol [AI] bars 24-28 (40.81-47.51) | bar 24 = loud section starts (novelty 1.13, +2.6 dB): POLYGRAPH stamps the change; pen strokes match the stroke grammar
+0:57.64  1:06.02  | S-03 PROCESSION      | C-04 HYAKKI        | Possession Protocol [AI] bars 28-33 (47.51-55.89) | loud steady drive 28-32 (energy 0.5-0.7 z): night parade on a march; ends on the bar-33 drop-out
+1:06.02  1:12.72  | S-04 POLYGRAPH       | contest            | Possession Protocol [AI] bars 67-71 (112.83-119.53) | EDIT bar 33 -> 67: both are drop-out bars (-18.7 vs -18.5 dB, low 29 vs 30 dB). Breakdown 67-70: ANOMALY stamps the bass going out and back
+1:12.72  1:17.74  | S-08 SPECTRAL RECORD | contest            | Possession Protocol [AI] bars 71-74 (119.53-124.56) | bar 71 novelty 2.27: the riser, bass gone (low band ~0 dB at 72-73): build scene
+1:17.74  1:24.44  | S-06 GATE            | contest            | Possession Protocol [AI] bars 74-78 (124.56-131.26) | bar 74 = MAIN DROP (novelty 4.60, the track maximum; bars 74-87 are the loudest of the song, -10.5..-11.8 dB)
+1:24.44  1:31.14  | S-02 CANDLE CIRCLE   | contest            | Possession Protocol [AI] bars 78-82 (131.26-137.96) | climax continues, 4-bar cuts while energy stays at peak (0.8-0.9 z)
+1:31.14  1:42.86  | S-07 EVP RECORDER    | contest            | Possession Protocol [AI] bars 82-89 (137.96-149.68) | last climax phrase 82-87; fade over bar 88, the first quieter bar (-14.3 dB). Climax 74-88 is shown in full
+1:42.87  1:51.65  | S-10 SHUTTER         | C-03 TALISMAN      | Séance Frequency [AI] bars 23-28 (40.59-49.37) | Séance enters on its dip bar 23 (-14.4 dB, fade-in 0.4 s) and hits the loud section at 24 (novelty 1.35)
+1:51.65  1:58.67  | S-09 CROSSING        | C-03               | Séance Frequency [AI] bars 28-32 (49.37-56.39) | steady middle of the loud section (novelty <0.5)
+1:58.67  2:05.69  | S-08 SPECTRAL RECORD | C-03               | Séance Frequency [AI] bars 32-36 (56.39-63.42) | bars 31-35 descend into the breakdown (novelty 3.2-5.5, low band 44 -> 19 dB): the build to the drop
+2:05.69  2:13.59  | S-02 CANDLE CIRCLE   | C-03               | Séance Frequency [AI] bars 36-40.5 (63.42-71.32) | bar 36 = Séance drop (novelty 6.45, the track maximum); ends on the song's own final hit, beat 3 of bar 40 (71.3 s), where its audio stops
+2:13.60  2:20.88  | S-07 EVP RECORDER    | C-02 CALAVERA      | Lantern Jig [AI] bars 8-13 (12.77-20.05)  | Lantern comes in on its lead-in bar 8, hits the band entry at bar 9 (novelty 4.22): track list + ADD demo
+2:20.88  2:26.70  | S-06 GATE            | C-02               | Lantern Jig [AI] bars 13-17 (20.05-25.87) | half-phrase of the loud 9-16 section (8-bar phrases start at 1, 9, 17, 25); SEEK caption, reticle aims at bar 25
+2:26.70  2:29.61  | S-06 GATE            | C-02               | Lantern Jig [AI] bars 25-27 (37.52-40.44) | SEEK bar 17 -> 25: phrase start to phrase start, 8 bars later in the same repeating groove (novelty 1.56 / 0.75); half-beat crossfade, real core seek; scene kept so only the overview jumps
+2:29.61  2:35.44  | S-03 PROCESSION      | C-02               | Lantern Jig [AI] bars 27-31 (40.44-46.26) | steady jig groove (novelty <1.3): drop-your-file overlay, then SCALE + keys row (SPACE PLAY/PAUSE shown as a key, no pause)
+2:35.44  2:40.48  | S-01 TELEMETRY       | C-02               | Lantern Jig [AI] bars 31-35 (46.26-51.30) | bar 31 last phrase, 32 the ending (novelty 3.11); the track runs out naturally -> SIGNAL LOST on TELEMETRY
+2:40.48  2:43.28  | S-01 TELEMETRY       | C-02               | stopped; bed Possession Protocol [AI] bar 91-end   | SIGNAL LOST; bed fades in on Possession's quiet outro
+2:43.28  2:49.55  | end card             | -                  | bed continues to 162.09 s, fade 2.5 s   | disclosures, repo, Built with Kiro
+
+# screen time per scene (s): S-01 TELEMETRY 24.1 · S-06 GATE 22.1 · S-02 CANDLE CIRCLE 21.3 · S-07 EVP RECORDER 19.0 · S-08 SPECTRAL RECORD 18.7 · S-03 PROCESSION 14.2 · S-04 POLYGRAPH 13.4 · S-10 SHUTTER 8.8 · S-09 CROSSING 7.0 · S-05 EMF SWEEP 6.7
+# total 2:49.55 (169.55 s). Audio joins: 1 in-song edit (Possession 33->67), 1 seek (Lantern 17->25), track changes at Possession bar 88 fade and Séance's own final hit. No pause, no silence (silencedetect -45 dB / 0.1 s finds only the end-card fade-out).
