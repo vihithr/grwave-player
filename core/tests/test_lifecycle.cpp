@@ -257,3 +257,185 @@ GW_TEST(lifecycle_profile_never_reads_ahead_of_the_playhead) {
     const float early = rig.ctx->activation.out().profile;
     GW_CHECK_MSG(early < 0.2f, "profile at 0.5 s = %.2f", early);
 }
+
+// ---- POSSESSED hold (sustained climax) --------------------------------------------------------------------------
+
+namespace {
+
+// 120 s: quiet intro, mid section, a loud 25 s climax (60..85 s), then a quiet outro.
+double hold_amp(double t) {
+    if (t < 30.0) return 0.05;
+    if (t < 60.0) return 0.22;
+    if (t < 85.0) return 0.90;
+    return 0.06;
+}
+
+float hold_sample(long k) {
+    const double t = static_cast<double>(k) / kSr;
+    const double a = hold_amp(t);
+    unsigned s = static_cast<unsigned>(k) * 2654435761u + 777u;
+    const float n = (static_cast<float>((s >> 8) & 0xFFFF) / 65536.0f - 0.5f) * 2.0f;
+    double v = a * (0.35 * std::sin(2.0 * kPi * 110.0 * t) + 0.25 * std::sin(2.0 * kPi * 440.0 * t) + 0.25 * n);
+    if (t > 30.0 && t < 85.0) {
+        const double ph = std::fmod(t, 0.5);
+        v += a * 0.7 * std::sin(2.0 * kPi * 60.0 * ph) * std::exp(-ph / 0.08);
+    }
+    return static_cast<float>(v);
+}
+
+void hold_overview(grwave_ctx* ctx, int points, double dur, double (*amp)(double)) {
+    float* ov = grwave_overview_buffer(ctx);
+    for (int b = 0; b < points; ++b) {
+        const double t0 = dur * b / points, t1 = dur * (b + 1) / points;
+        double pk = 0.0;
+        for (double t = t0; t < t1; t += 0.02) pk = std::max(pk, amp(t));
+        ov[2 * b] = ov[2 * b + 1] = static_cast<float>(std::min(1.0, pk * 0.95));
+    }
+    grwave_set_overview(ctx, points);
+}
+
+struct Runs {
+    int state_frames[4] = {0, 0, 0, 0};
+    int entries = 0;
+    double longest_poss = 0.0, first_poss = -1.0, last_poss = -1.0;
+    int flashes = 0;
+    int flash_frames_bad = 0;
+};
+
+template <typename G>
+Runs run_track(Rig& rig, G g, double dur, double (*amp)(double), bool overview, int reduced = 0) {
+    rig.duration = static_cast<float>(dur);
+    if (overview) hold_overview(rig.ctx, 512, dur, amp);
+    grwave_set_param(rig.ctx, 5, static_cast<float>(reduced));
+    Runs r;
+    int prev = 0, run = 0;
+    float prev_flash = 0.0f;
+    const int total = static_cast<int>(dur / kDt);
+    for (int f = 0; f < total; ++f) {
+        const double pos = f * kDt;
+        rig.frame(g, pos);
+        const grwave::ActivationOut& o = rig.ctx->activation.out();
+        ++r.state_frames[o.state];
+        if (o.state == 3) {
+            if (prev != 3) { ++r.entries; run = 0; if (r.first_poss < 0.0) r.first_poss = pos; }
+            ++run;
+            r.longest_poss = std::max(r.longest_poss, run * static_cast<double>(kDt));
+            r.last_poss = pos;
+        }
+        if (o.flash > 0.0f && prev_flash <= 0.0f) ++r.flashes;
+        prev_flash = o.flash;
+        prev = o.state;
+    }
+    return r;
+}
+
+}  // namespace
+
+GW_TEST(possessed_holds_through_the_loud_climax_and_releases_after) {
+    Rig rig;
+    const Runs r = run_track(rig, hold_sample, 120.0, hold_amp, true);
+    std::printf("    hold: entries %d, longest %.1f s, first %.1f, last %.1f, share %.1f%%\n", r.entries, r.longest_poss,
+                r.first_poss, r.last_poss, 100.0 * r.state_frames[3] / (120.0 / kDt));
+    GW_CHECK_MSG(r.longest_poss >= 12.0, "longest POSSESSED run %.1f s", r.longest_poss);
+    GW_CHECK(r.first_poss >= 55.0 && r.first_poss < 75.0);   // enters in the climax, not before
+    GW_CHECK(r.last_poss < 85.0 + 6.0);                       // released after the climax (fall included)
+    GW_CHECK(r.state_frames[3] * 4 < static_cast<int>(120.0 / kDt));
+    GW_CHECK(r.flashes <= r.entries);                        // one flash per entry at most
+}
+
+GW_TEST(possessed_flat_dynamics_keeps_the_short_burst) {
+    Rig rig;
+    auto flat = [](long k) { return hold_sample(k % static_cast<long>(40.0 * kSr)) ; };
+    const Runs r = run_track(rig, flat, 120.0, nullptr, false);   // no overview: live-input behaviour
+    // burst = rise + hold + fall = 2.95 s; the surge frame count never exceeds it by more than a frame or two
+    GW_CHECK_MSG(r.longest_poss <= 3.2, "longest burst %.1f s without a profile", r.longest_poss);
+    GW_CHECK(r.state_frames[3] * 4 < static_cast<int>(120.0 / kDt));
+}
+
+namespace {
+// A loud-most-of-the-time track: only the first 24 s are quiet, then 96 s of a plateau at (nearly) the same level.
+double plateau_amp(double t) { return t < 24.0 ? 0.05 : 0.88 + 0.02 * std::sin(t * 0.7); }
+float plateau_sample(long k) {
+    const double t = static_cast<double>(k) / kSr;
+    unsigned s = static_cast<unsigned>(k) * 2654435761u + 99u;
+    const float n = (static_cast<float>((s >> 8) & 0xFFFF) / 65536.0f - 0.5f) * 2.0f;
+    double v = plateau_amp(t) * (0.35 * std::sin(2.0 * kPi * 110.0 * t) + 0.25 * std::sin(2.0 * kPi * 440.0 * t) + 0.25 * n);
+    if (t > 24.0) {
+        const double ph = std::fmod(t, 0.5);
+        v += plateau_amp(t) * 0.7 * std::sin(2.0 * kPi * 60.0 * ph) * std::exp(-ph / 0.08);
+    }
+    return static_cast<float>(v);
+}
+}  // namespace
+
+GW_TEST(possessed_share_budget_holds_on_a_track_that_is_loud_everywhere) {
+    for (int with_overview = 0; with_overview < 2; ++with_overview) {
+        Rig rig;
+        const Runs r = run_track(rig, plateau_sample, 120.0, plateau_amp, with_overview != 0);
+        const double share = static_cast<double>(r.state_frames[3]) / (120.0 / kDt);
+        std::printf("    plateau (overview %d): entries %d, longest %.1f s, share %.1f%%\n", with_overview, r.entries,
+                    r.longest_poss, 100.0 * share);
+        GW_CHECK_MSG(share < 0.25, "share %.3f (overview %d)", share, with_overview);
+    }
+}
+
+GW_TEST(possessed_reduced_motion_never_enters_and_releases_a_hold) {
+    Rig rig;
+    const Runs r = run_track(rig, hold_sample, 120.0, hold_amp, true, 1);
+    GW_CHECK(r.state_frames[3] == 0);
+    GW_CHECK(r.state_frames[2] > 0);   // MANIFEST is still reached
+    // reduced motion switched on in the middle of a hold lets go within the fall time
+    Rig rig2;
+    rig2.duration = 120.0f;
+    hold_overview(rig2.ctx, 512, 120.0, hold_amp);
+    int f = 0;
+    for (; f < static_cast<int>(75.0 / kDt); ++f) rig2.frame(hold_sample, f * kDt);
+    GW_CHECK(rig2.ctx->activation.out().state == 3);
+    grwave_set_param(rig2.ctx, 5, 1.0f);
+    for (int i = 0; i < static_cast<int>(1.6 / kDt); ++i, ++f) rig2.frame(hold_sample, f * kDt);
+    GW_CHECK(rig2.ctx->activation.out().state != 3);
+}
+
+GW_TEST(possessed_reset_clears_the_hold_and_the_share_counters) {
+    Rig rig;
+    rig.duration = 120.0f;
+    hold_overview(rig.ctx, 512, 120.0, hold_amp);
+    int f = 0;
+    for (; f < static_cast<int>(75.0 / kDt); ++f) rig.frame(hold_sample, f * kDt);
+    GW_CHECK(rig.ctx->activation.out().state == 3 && rig.ctx->activation.out().surge > 0.99f);
+    grwave_reset(rig.ctx);   // stop / track change
+    rig.frame([](long) { return 0.0f; }, 0.0);
+    const grwave::ActivationOut& o = rig.ctx->activation.out();
+    GW_CHECK(o.state == 0 && o.surge == 0.0f && o.cooldown == 0.0f && o.flash == 0.0f && o.follow < 0.05f);
+    // the held state does not come back by itself: silence stays DORMANT for a while
+    for (int i = 0; i < 300; ++i) {
+        rig.frame([](long) { return 0.0f; }, 1.0 + i * kDt);
+        GW_CHECK(rig.ctx->activation.out().state == 0);
+    }
+    // and the same track plays through again with a fresh share budget and a fresh hold
+    rig.t = 0.0;
+    Runs r2;
+    r2 = run_track(rig, hold_sample, 120.0, hold_amp, true);
+    GW_CHECK_MSG(r2.longest_poss >= 12.0, "second pass longest %.1f s", r2.longest_poss);
+}
+
+GW_TEST(possessed_non_possessed_states_come_in_calm_contiguous_runs) {
+    Rig rig;
+    rig.duration = 120.0f;
+    hold_overview(rig.ctx, 512, 120.0, hold_amp);
+    int prev = -1, run = 0, changes = 0, short_runs = 0;
+    const int total = static_cast<int>(120.0 / kDt);
+    for (int f = 0; f < total; ++f) {
+        rig.frame(hold_sample, f * kDt);
+        const int st = rig.ctx->activation.out().state;
+        if (st != prev) {
+            if (prev >= 0 && prev != 3 && run * kDt < 2.0) ++short_runs;   // a flicker
+            ++changes;
+            run = 0;
+            prev = st;
+        }
+        ++run;
+    }
+    GW_CHECK_MSG(short_runs == 0, "%d non-POSSESSED runs shorter than 2 s", short_runs);
+    GW_CHECK(changes < 14);
+}

@@ -19,6 +19,8 @@ float follow_alpha(float dt, float tau) { return tau > 1e-4f ? 1.0f - std::exp(-
 void Activation::reset() {
     out_ = ActivationOut{};
     prof_top_t_ = 0.0f;
+    prof_hold_ = false;
+    prof_hold_t_ = 0.0f;
     energy_avg_ = 0.0f;
     avg_init_ = false;
     sig_t_ = 0.0f;
@@ -35,6 +37,10 @@ void Activation::reset() {
     climax_ = 0.0f;
     burst_ = false;
     burst_t_ = 0.0f;
+    holding_ = false;
+    hold_t_ = below_t_ = 0.0f;
+    played_t_ = poss_t_ = 0.0f;
+    cur_dur_ = 0.0f;
     cooldown_ = 0.0f;
     flash_t_ = 0.0f;
     flash_gap_ = 0.0f;
@@ -45,7 +51,9 @@ void Activation::step(const float* bands, const float* levels, float dt, bool pl
                       const ActivationParams& p, float phrase_lift, float position_s, float duration_s) {
     if (!(dt >= 0.0f)) dt = 0.0f;   // also catches NaN
     if (dt > kMaxDt) dt = kMaxDt;
+    cur_dur_ = std::isfinite(duration_s) && duration_s > 0.0f ? duration_s : 0.0f;
     read_profile(p, position_s, duration_s);
+    prof_hold_t_ = prof_hold_ ? p.profile_top_hold_s : maxf(0.0f, prof_hold_t_ - dt);
     prof_top_t_ = prof_top_ ? p.profile_top_hold_s : maxf(0.0f, prof_top_t_ - dt);   // the loudest section is held for a moment
     update_signals(bands, levels, dt, playing, p, std::isfinite(phrase_lift) ? clampf(phrase_lift, 0.0f, 1.0f) : 0.5f);
     update_machine(dt, playing, reduced_motion, p);
@@ -89,6 +97,7 @@ void Activation::build_profile(const ActivationParams& p) {
     prof_db_[1] = q(p.profile_lo_pct);
     prof_db_[2] = q(p.profile_mid_pct);
     prof_db_[3] = q(p.profile_top_pct);
+    prof_hold_db_ = q(p.possess_hold_pct);
     prof_db_[4] = q(1.0f);
     for (int i = 1; i < 5; ++i) prof_db_[i] = maxf(prof_db_[i], prof_db_[i - 1] + 0.3f);   // strictly increasing
     prof_range_db_ = q(0.95f) - q(0.10f);
@@ -98,6 +107,7 @@ void Activation::read_profile(const ActivationParams& p, float position_s, float
     prof_level_ = 0.0f;
     prof_conf_ = 0.0f;
     prof_top_ = false;
+    prof_hold_ = false;
     if (prof_n_ <= 0 || !(position_s >= 0.0f) || !std::isfinite(position_s) || !(duration_s > 0.0f) || !std::isfinite(duration_s))
         return;
     if (prof_dur_ <= 0.0f) { prof_dur_ = duration_s; prof_built_ = false; }
@@ -123,6 +133,7 @@ void Activation::read_profile(const ActivationParams& p, float position_s, float
     }
     prof_level_ = lv;
     prof_top_ = level_db >= prof_db_[3];
+    prof_hold_ = level_db >= minf(prof_hold_db_, prof_db_[3]);
 }
 
 void Activation::update_signals(const float* bands, const float* levels, float dt, bool playing,
@@ -213,7 +224,9 @@ void Activation::update_signals(const float* bands, const float* levels, float d
 
 void Activation::update_machine(float dt, bool playing, bool reduced_motion, const ActivationParams& p) {
     dwell_ += dt;
-    if (dwell_ >= p.min_dwell_s) {
+    if (playing) played_t_ += dt;
+    // While POSSESSED the base state is frozen at MANIFEST (the burst falls back to it and it then dwells a full min_dwell_s).
+    if (!burst_ && (dwell_ >= p.min_dwell_s || !playing)) {   // a pause / stop releases at once (no dwell)
         int next = base_;
         if (base_ == kDormant) {
             if (a_ > p.awake_enter) next = kAwake;
@@ -229,7 +242,7 @@ void Activation::update_machine(float dt, bool playing, bool reduced_motion, con
         }
     }
 
-    // POSSESSED: an event on top of MANIFEST, never held, followed by a cooldown.
+    // POSSESSED: an event on top of MANIFEST followed by a cooldown. Without a track profile it is a short burst; with one\n    // it is held while the playhead stays in the loud section (see the holding_ branch below).
     const float t_hold_end = p.burst_rise_s + p.burst_hold_s;
     const float t_end = t_hold_end + p.burst_fall_s;
     cooldown_ = maxf(0.0f, cooldown_ - dt);
@@ -238,12 +251,30 @@ void Activation::update_machine(float dt, bool playing, bool reduced_motion, con
 
     if (burst_) {
         burst_t_ += dt;
-        if ((!playing || reduced_motion) && burst_t_ < t_hold_end) burst_t_ = t_hold_end;   // release now
-        if (burst_t_ >= t_end) {
+        poss_t_ += dt;
+        if (holding_) {
+            // Sustained climax: pinned at full surge until the playhead leaves the loudest section, A stays under the
+            // leave threshold for longer than the grace, the hold times out, the possessed share of the track would be
+            // exceeded, or playback / motion stops.
+            burst_t_ = p.burst_rise_s < burst_t_ ? p.burst_rise_s : burst_t_;
+            hold_t_ += dt;
+            below_t_ = a_ < p.climax_level - p.possess_leave_margin ? below_t_ + dt : 0.0f;
+            const bool share_cut = cur_dur_ > 0.0f && poss_t_ + p.burst_fall_s >= p.possess_share_cap * cur_dur_;
+            if (!playing || reduced_motion || prof_hold_t_ <= 0.0f || below_t_ > p.possess_grace_s ||
+                hold_t_ >= p.possess_max_hold_s || share_cut) {
+                holding_ = false;
+                burst_t_ = t_hold_end;   // straight to the fall
+            }
+        } else if ((!playing || reduced_motion) && burst_t_ < t_hold_end) {
+            burst_t_ = t_hold_end;   // release now
+        }
+        if (!holding_ && burst_t_ >= t_end) {
             burst_ = false;
             burst_t_ = 0.0f;
             cooldown_ = p.cooldown_s;
             climax_ = 0.0f;
+            base_ = kManifest;   // the fall lands on MANIFEST and stays for at least min_dwell_s
+            dwell_ = 0.0f;
         }
     } else {
         // The track's loudest section (profile above its top percentile) counts as a climax once the drive is up too.
@@ -257,10 +288,16 @@ void Activation::update_machine(float dt, bool playing, bool reduced_motion, con
             // With a track profile, POSSESSED belongs to the track's loudest section: the same event routes apply,
             // but only while the playhead is there. Without one (live input, flat dynamics) they are unchanged.
             const bool section_ok = prof_conf_ <= 0.5f || prof_top_t_ > 0.0f;
-            if (section_ok && (surge || climax || drop_)) {
+            // Share budget: a POSSESSED that already ate its share of the played time (or of the track) does not re-enter.
+            const bool share_ok = (sig_t_ < p.possess_share_after_s || poss_t_ <= p.possess_share_max * played_t_) &&
+                                  !(cur_dur_ > 0.0f && poss_t_ >= p.possess_share_max * cur_dur_);
+            if (section_ok && share_ok && (surge || climax || drop_)) {
                 burst_ = true;
                 burst_t_ = 0.0f;
                 climax_ = 0.0f;
+                base_ = kManifest;
+                holding_ = prof_conf_ > 0.5f;   // a known loud section is held; live / flat input keeps the short burst
+                hold_t_ = below_t_ = 0.0f;
                 if (flash_gap_ <= 0.0f) {
                     flash_t_ = p.flash_s;
                     flash_gap_ = p.flash_gap_s;

@@ -76,7 +76,7 @@ struct ActivationParams {
     float awake_leave = 0.12f;
     float manifest_enter = 0.48f;
     float manifest_leave = 0.36f;
-    float min_dwell_s = 1.2f;
+    float min_dwell_s = 4.0f;
 
     float surge_onset = 2.5f;        // surge = onset > surge_onset AND A > surge_level
     float surge_level = 0.56f;
@@ -87,8 +87,22 @@ struct ActivationParams {
     float burst_rise_s = 0.15f;
     float burst_hold_s = 1.6f;
     float burst_fall_s = 1.2f;
-    float cooldown_s = 10.0f;
+    float cooldown_s = 6.0f;
 
+    // POSSESSED hold (sustained climax): with a track profile the burst, once entered, is held while the playhead is
+    // in the track's loudest section AND the follow signal A stays above climax_level - possess_leave_margin; dips
+    // shorter than possess_grace_s are bridged; possess_max_hold_s forces the release. Then burst_fall_s and cooldown_s.
+    // Without a profile (live input, flat dynamics) the short burst above is unchanged.
+    float possess_leave_margin = 0.25f;
+    float possess_grace_s = 1.5f;
+    float possess_max_hold_s = 20.0f;
+    float possess_hold_pct = 0.80f;   // a hold lasts while the (smoothed) level is above this percentile of the track (entry still needs the top one)
+    // Share budget: no new POSSESSED entry once possessed time / played time exceeds possess_share_max (after
+    // possess_share_after_s of signal); a hold is also released when it would push the possessed time past
+    // possess_share_cap of the track length.
+    float possess_share_max = 0.22f;
+    float possess_share_after_s = 30.0f;
+    float possess_share_cap = 0.23f;
     float reveal_s = 0.35f;          // reveal_k easing
     float flash_s = 0.12f;           // flash length at surge rise
     float flash_gap_s = 0.34f;       // minimum gap between flashes (<= 3 per second)

@@ -76,6 +76,12 @@ private:
     float climax_ = 0.0f;
     bool burst_ = false;
     float burst_t_ = 0.0f;
+    bool holding_ = false;        // the burst is pinned at full surge (sustained climax, needs a profile)
+    float hold_t_ = 0.0f;         // seconds held so far
+    float below_t_ = 0.0f;        // seconds A has been under the leave threshold (grace)
+    float played_t_ = 0.0f;       // seconds played since reset (share budget)
+    float poss_t_ = 0.0f;         // seconds in POSSESSED since reset (share budget)
+    float cur_dur_ = 0.0f;        // track length from the host, 0 = unknown
     float cooldown_ = 0.0f;
     float flash_t_ = 0.0f;        // seconds of flash left
     float flash_gap_ = 0.0f;      // seconds until the next flash may start
@@ -92,6 +98,9 @@ private:
     float prof_range_db_ = 0.0f;
     float prof_level_ = 0.0f, prof_conf_ = 0.0f;   // this frame
     bool prof_top_ = false;
+    bool prof_hold_ = false;                   // level above the hold percentile (wider than the loudest section)
+    float prof_hold_db_ = 0.0f;
+    float prof_hold_t_ = 0.0f;                 // seconds left of the held flag
     float prof_top_t_ = 0.0f;                  // seconds left of the held loudest-section flag
 };
 

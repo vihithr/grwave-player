@@ -150,7 +150,9 @@ GW_TEST(activation_possessed_is_event_only_with_cooldown_and_bounded_share) {
         in = p;
     }
     GW_CHECK_MSG(bursts >= 3, "bursts %d", bursts);
-    for (int i = 1; i < bursts && i < 16; ++i) GW_CHECK_MSG(start[i] - start[i - 1] >= 10.0f, "gap %f", start[i] - start[i - 1]);
+    const ActivationParams ap;   // start-to-start gap = the burst itself (rise + hold + fall) + the cooldown (6 s)
+    const float min_gap = ap.burst_rise_s + ap.burst_hold_s + ap.burst_fall_s + ap.cooldown_s - 0.1f;
+    for (int i = 1; i < bursts && i < 16; ++i) GW_CHECK_MSG(start[i] - start[i - 1] >= min_gap, "gap %f (min %f)", start[i] - start[i - 1], min_gap);
     GW_CHECK_MSG(possessed_time / total < 0.25f, "share %f", possessed_time / total);
 }
 

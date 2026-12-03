@@ -121,15 +121,18 @@ Rules:
 | `DORMANT` | a clean lab instrument | neutral palette, grid, data, a slow breathing status lamp. No cultural motif visible. |
 | `AWAKE` | something noticed you | corner brackets grow etched marks; archetype emblem appears as a faint outline in the field; accent color seeps into ticks |
 | `MANIFEST` | the costume is on | structural swaps: bars take the archetype bar form, caps become archetype glyphs, the L/R dial becomes its eye/compass, rails show the archetype pattern, emblem traced in full |
-| `POSSESSED` | costume peak | short burst: emblem fills (dot matrix lit by spectrum), scope takes the archetype trace style, frame and glow unify in archetype palette, one controlled flash |
+| `POSSESSED` | costume peak | the climax section: emblem fills (dot matrix lit by spectrum), scope takes the archetype trace style, frame and glow unify in archetype palette, one controlled flash |
 
 Stability rules (algorithm and numbers in the Phase 2 spec design):
 
 - Activation is a smoothed blend of loudness, low-band onsets, high-band density and stereo width.
 - Separate enter / leave thresholds (hysteresis) and a minimum dwell per state.
 - Visuals blend continuously between states (`reveal` 0..1); the state label is for the HUD.
-- `POSSESSED` is **event-only**: entered on a strong surge or a sustained climax, lasts a few
-  seconds, then decays to `MANIFEST`, followed by a cooldown. It can never be held.
+- `POSSESSED` is **entered on an event** (a strong surge, a drop, or a sustained climax) and then
+  **holds for the track's climax section** (owner decision 2026-12-03): it stays while the
+  playhead is in the track's own loudest section and the drive stays up, with a capped maximum
+  hold, then decays to `MANIFEST`, followed by a cooldown. It never holds outside a climax, and
+  its share of any track stays under ~25 % (an explicit budget, not only the burst length).
 - Pause and silence release naturally down to `DORMANT`. Stop, track change and reset snap to
   `DORMANT` and clear all envelopes.
 - `prefers-reduced-motion`: max state `MANIFEST`, no flashes, no wipes, glyphs static.
@@ -184,7 +187,8 @@ Layer order, bottom to top:
 - Transport controls are DOM outside the canvas (the control rail) and are never covered.
   The playlist drawer is the only DOM allowed over the stage, and only while the user has it open.
 - Flash budget: ≤ 1 full-face flash per surge, never more than 3 flashes per second (WCAG 2.3.1).
-- `POSSESSED` time share stays under ~25 % on any track by construction (burst + cooldown).
+- `POSSESSED` time share stays under ~25 % on any track by construction (climax-only hold,
+  max hold, cooldown and a share budget).
 - Archetype transitions are ≤ 0.4 s and leave the HUD readable throughout.
 
 ## 6. Contest Mode
