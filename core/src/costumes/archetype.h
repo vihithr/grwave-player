@@ -36,6 +36,8 @@ enum DialForm  { kDialRing = 0, kDialEye, kDialCompass, kDialSlitEye, kDialPetal
 enum RailForm  { kRailTicks = 0, kRailBones, kRailPapelPicado, kRailTrigrams, kRailShide };
 enum ScopeForm { kScopeLine = 0, kScopeSpikes, kScopeDotted, kScopeBrush, kScopeWisp };
 enum FieldForm { kFieldGrid = 0, kFieldAlchemy, kFieldSunburst, kFieldLuopan, kFieldTorii };
+// POSSESSED aura around the emblem (the sunburst field already radiates for C-02, so it has none).
+enum AuraForm  { kAuraNone = 0, kAuraEmf, kAuraTrigrams, kAuraWisps };
 
 // Accent slot block: accent_slot_base + k, see design §5.
 enum AccentSlot {
@@ -71,6 +73,8 @@ struct Archetype {
     // half-height, tilt (inner tip drops by tilt, outer tip rises by it). The right eye mirrors about
     // x = 16. half-width 0 = no eyes.
     float eye[5];
+
+    AuraForm aura;           // POSSESSED effect around the emblem
 };
 
 // Index 0..kArchetypeCount-1; out-of-range ids clamp to 0.

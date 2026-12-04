@@ -272,7 +272,11 @@ void field_emblem(DrawList& dl, const Geo& g, const Frame& f, const Scene& scene
     const float hit = f.feat ? unit(f.feat->low_hit) : 0.0f;
     const float eye = gain * 0.6f * k.alpha * smooth01(k.surge) * (0.55f + 0.45f * hit);
     dl.clip_rect(b.x, b.y, b.w, b.h);
-    forms::emblem(dl, fl, Rect{b.cx() - 0.5f * side, b.cy() - 0.5f * side, side, side}, f.bands, kBandCount, eye);
+    const Rect ebox{b.cx() - 0.5f * side, b.cy() - 0.5f * side, side, side};
+    forms::Look ka = k;
+    ka.alpha = k.alpha * gain * 0.35f;   // field layer under the scene: quieter than in S-01
+    forms::aura(dl, ka, ebox, f.bands, kBandCount, hit);
+    forms::emblem(dl, fl, ebox, f.bands, kBandCount, eye);
     dl.set_glow(0.0f);
     dl.clip_reset();
 }

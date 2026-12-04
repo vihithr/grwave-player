@@ -427,7 +427,11 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
             forms::Look fl = k;
             fl.alpha = k.alpha * ea * enter;
             const float eye = 0.6f * k.alpha * enter * smooth01(k.surge) * (0.55f + 0.45f * mu.hit);
-            forms::emblem(dl, fl, Rect{pl.cx() - 0.5f * es, pl.cy() - 0.5f * es, es, es}, f.bands, kBandCount, eye);
+            const Rect ebox{pl.cx() - 0.5f * es, pl.cy() - 0.5f * es, es, es};
+            forms::Look ka = k;
+            ka.alpha = k.alpha * enter;
+            forms::aura(dl, ka, ebox, f.bands, kBandCount, mu.hit);   // POSSESSED: the costume radiates
+            forms::emblem(dl, fl, ebox, f.bands, kBandCount, eye);
             dl.set_glow(0.0f);
             x.unclip();
         }

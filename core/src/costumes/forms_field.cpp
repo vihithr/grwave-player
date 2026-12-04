@@ -254,6 +254,142 @@ void emblem(DrawList& dl, const Look& k, Rect box, const float* bands, int count
 
 // ---- scope --------------------------------------------------------------------------------------
 
+// ---- aura (POSSESSED, around the emblem) --------------------------------------------------------
+
+namespace {
+
+float band_at(const float* bands, int count, float t) {   // t 0..1 across the bands
+    if (!bands || count <= 0) return 0.5f;
+    int i = static_cast<int>(clamp01(t) * static_cast<float>(count - 1) + 0.5f);
+    return unit(bands[i]);
+}
+
+float fract(float v) { return v - std::floor(v); }
+
+}  // namespace
+
+void aura(DrawList& dl, const Look& k, Rect box, const float* bands, int count, float hit) {
+    if (!k.a || k.a->aura == kAuraNone) return;
+    const float s = smooth01(k.surge);
+    if (s <= 0.01f) return;
+    const float side = minf(box.w, box.h);
+    if (!(side > 24.0f)) return;
+    const float cx = box.cx(), cy = box.cy();
+    const float R = 0.47f * side;                   // ring radius, just outside the emblem (0.4)
+    const float lw = maxf(k.hair, side * 0.006f);
+    const float h = clamp01(hit);
+    const float t = k.reduced ? 0.0f : k.time;
+
+    switch (k.a->aura) {
+        case kAuraEmf: {
+            // EMF detector ring: 48 radial ticks whose length is the band value, the ring turning slowly;
+            // two chamfered octagon pulses expand outward, brighter on the low hit.
+            constexpr int kTicks = 48;
+            const float rot = t * 0.25f;
+            dl.set_glow(0.6f);
+            k.color(dl, k.acc(kAccent2), 0.9f * s);
+            for (int i = 0; i < kTicks; ++i) {
+                const float a = rot + kTau * static_cast<float>(i) / kTicks;
+                const float tb = static_cast<float>(i < kTicks / 2 ? i : kTicks - 1 - i) / (0.5f * kTicks);
+                const float v = band_at(bands, count, tb);
+                const float r0 = R, r1 = R + side * (0.015f + 0.07f * v) * (i % 4 == 0 ? 1.3f : 1.0f);
+                const float c = std::cos(a), sn = std::sin(a);
+                dl.line(cx + c * r0, cy + sn * r0, cx + c * r1, cy + sn * r1, lw);
+            }
+            for (int j = 0; j < 2; ++j) {
+                const float p = fract(t * 0.6f + 0.5f * static_cast<float>(j));
+                const float rr = R * (0.9f + 0.35f * p);
+                float xy[18];
+                for (int q = 0; q <= 8; ++q) {
+                    const float a = kTau * (static_cast<float>(q) + 0.5f) / 8.0f;
+                    xy[2 * q] = cx + std::cos(a) * rr;
+                    xy[2 * q + 1] = cy + std::sin(a) * rr;
+                }
+                k.color(dl, k.acc(kAccentHot), (1.0f - p) * (0.35f + 0.5f * h) * s);
+                dl.polyline(lw, 9, xy);
+            }
+            dl.set_glow(0.0f);
+            break;
+        }
+        case kAuraTrigrams: {
+            // Trigram ring turning slowly around the sealed corpse: 8 trigrams of 3 bars (broken = yin),
+            // each bar lit by a band; ash sparks rise past the emblem and flare on the low hit.
+            static const int kTri[8] = {7, 3, 5, 1, 6, 2, 4, 0};
+            const float rot = t * 0.12f;
+            const float bl = side * 0.075f;        // bar half-length (tangential)
+            const float gap = side * 0.018f;       // radial step between bars
+            dl.set_glow(0.5f);
+            for (int i = 0; i < 8; ++i) {
+                const float a = rot + kTau * static_cast<float>(i) / 8.0f;
+                const float c = std::cos(a), sn = std::sin(a);
+                const float tx = -sn, ty = c;       // tangent
+                for (int b = 0; b < 3; ++b) {
+                    const float rr = R + gap * static_cast<float>(b);
+                    const float v = band_at(bands, count, (static_cast<float>(i) * 3.0f + b) / 23.0f);
+                    k.color(dl, k.acc(kAccent2), (0.45f + 0.55f * v) * s);
+                    const float bx = cx + c * rr, by = cy + sn * rr;
+                    if (kTri[i] & (1 << b)) {
+                        dl.line(bx - tx * bl, by - ty * bl, bx + tx * bl, by + ty * bl, 1.6f * lw);
+                    } else {
+                        dl.line(bx - tx * bl, by - ty * bl, bx - tx * 0.25f * bl, by - ty * 0.25f * bl, 1.6f * lw);
+                        dl.line(bx + tx * 0.25f * bl, by + ty * 0.25f * bl, bx + tx * bl, by + ty * bl, 1.6f * lw);
+                    }
+                }
+            }
+            // ash sparks: 14 small diamonds rising on fixed lanes, wrapping every few seconds
+            constexpr int kAsh = 14;
+            float ash[2 * kAsh];
+            for (int i = 0; i < kAsh; ++i) {
+                const float lane = (static_cast<float>(i) + 0.5f) / kAsh;
+                const float p = fract(t * (0.12f + 0.05f * fract(lane * 7.31f)) + fract(lane * 3.7f));
+                ash[2 * i] = cx + (lane - 0.5f) * 1.1f * side + std::sin(t * 1.3f + lane * 9.0f) * side * 0.02f;
+                ash[2 * i + 1] = cy + (0.55f - 1.1f * p) * side;
+            }
+            k.color(dl, k.acc(kAccent), (0.5f + 0.5f * h) * s);
+            dl.dots(maxf(k.hair * 2.0f, side * 0.012f), kAsh, ash);
+            dl.set_glow(0.0f);
+            break;
+        }
+        case kAuraWisps: {
+            // Hitodama circling the mask: 5 will-o'-wisps on a wobbling orbit, each a flame-diamond head
+            // sized by a band and a trail of fading dots behind it; the low hit swells the heads.
+            constexpr int kWisp = 5, kTrail = 7;
+            for (int w = 0; w < kWisp; ++w) {
+                const float base = kTau * static_cast<float>(w) / kWisp;
+                const float v = band_at(bands, count, static_cast<float>(w) / (kWisp - 1));
+                float trail[2 * kTrail];
+                float hx = 0.0f, hy = 0.0f;
+                for (int q = 0; q <= kTrail; ++q) {
+                    const float tt = t - 0.07f * static_cast<float>(q);
+                    const float a = base + tt * 0.55f;
+                    const float rr = R * (1.0f + 0.08f * std::sin(tt * 2.1f + base * 3.0f));
+                    const float px = cx + std::cos(a) * rr, py = cy + std::sin(a) * rr * 0.92f;
+                    if (q == 0) { hx = px; hy = py; }
+                    else { trail[2 * (q - 1)] = px; trail[2 * (q - 1) + 1] = py; }
+                }
+                dl.set_glow(0.8f);
+                for (int q = 0; q < kTrail; ++q) {
+                    k.color(dl, k.acc(kAccent2), (0.6f * (1.0f - static_cast<float>(q) / kTrail)) * s);
+                    dl.dots(side * (0.016f - 0.0015f * static_cast<float>(q)), 1, &trail[2 * q]);
+                }
+                // head: a flame diamond pointing up (wisps rise), white-hot core
+                const float hr = side * (0.02f + 0.02f * v + 0.015f * h);
+                const float head[8] = {hx, hy - 1.8f * hr, hx + hr, hy, hx, hy + hr, hx - hr, hy};
+                k.color(dl, k.acc(kAccent2), 0.95f * s);
+                dl.polygon(4, head);
+                const float core[8] = {hx, hy - 0.8f * hr, hx + 0.4f * hr, hy, hx, hy + 0.4f * hr, hx - 0.4f * hr, hy};
+                k.color(dl, k.acc(kAccent3), s);
+                dl.polygon(4, core);
+            }
+            dl.set_glow(0.0f);
+            break;
+        }
+        default: break;
+    }
+}
+
+// ---- scope --------------------------------------------------------------------------------------
+
 namespace {
 
 void trace_polyline(DrawList& dl, Rect plot, const float* pts, float centre, float amp, float lw, float lift) {

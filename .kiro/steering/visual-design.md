@@ -161,6 +161,7 @@ Each archetype fills the same **mount points** of the chassis. Shared terms:
 | scope style | EMF anomaly spikes on transients | dotted procession of petals | cinnabar scan, brush-weight stroke | wisp trail with afterglow |
 | field | alchemical circle (rings + triangle) | sunburst rays | luopan tick rings | torii frame splitting the screen |
 | peak burst | ribs close like a ribcage | petal shower | talisman ignites edge-first | mask eyes flare, wisps scatter |
+| aura (POSSESSED, around the emblem) | EMF ring: band ticks + octagon pulses | none: the sunburst field radiates | turning trigram ring + rising ash sparks | hitodama circling with trails |
 
 ### Cultural integrity
 

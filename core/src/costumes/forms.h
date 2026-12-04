@@ -62,6 +62,11 @@ void field(DrawList& dl, const Look& k, Rect area, float energy);
 // Central sigil: outline trace -> full stroke -> dot matrix lit by the spectrum. eye (absolute alpha
 // 0..1, not scaled by k.alpha) lights the archetype's eyes; callers drive it in POSSESSED only.
 void emblem(DrawList& dl, const Look& k, Rect box, const float* bands, int count, float eye = 0.0f);
+// POSSESSED aura around an emblem drawn in box (same box as emblem()): the archetype's AuraForm, ring
+// radius ~0.42..0.56 of the box side. Strength = surge; hit (low_hit 0..1) brightens and kicks it.
+// Data mapping: ring ticks / trigram bars / wisp heads read the band values. Draws nothing when the
+// archetype has kAuraNone or surge is ~0.
+void aura(DrawList& dl, const Look& k, Rect box, const float* bands, int count, float hit);
 // Both scope traces (CH1 upper half, CH2 lower half) in plot, with the archetype style.
 void scope(DrawList& dl, const Look& k, Rect plot, const ScopeTraces& tr);
 
