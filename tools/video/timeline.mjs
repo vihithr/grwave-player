@@ -95,14 +95,18 @@ function segments() {
   s.push({ name: 'OUTRO', track: 3, cut: 'none', to: 51.30, ops: [{ op: 'scene', id: SC.TELEMETRY }],
     caps: [cap(0.2, 3.4, 'SCALE', 'EVERY TRACK GETS ITS OWN SCALE.', 'a song map finds its sections and its climax'),
       cap(3.5, 5.0, 'END', 'THE TRACK RUNS OUT...')] });
-  // 11. natural end -> SIGNAL LOST; bed: Possession's quiet outro from bar 91 to its end
+  // 11. natural end -> SIGNAL LOST; one Possession bed runs from here to the last frame:
+  // its quiet intro (bars 0-7, before the beat enters at 14.0 s), then a crossfade into its
+  // outro (bar 89 to the file end), aligned so the track ends on the last frame of the video.
+  const TAIL = 2.8 + 16 + 6.27, P_END = 162.10, OUT0 = B(1, 89), XF = 1.3;
+  const outAt = TAIL - (P_END - OUT0);   // offset of the outro from SIGNAL LOST
   s.push({ name: 'SIGNAL LOST', cut: 'none', dur: 2.8, ops: [{ op: 'reset' }, { op: 'state', s: 0 }],
-    bed: { i: 1, from: B(1, 91), fadeIn: 1.0, tail: 1.5 },
+    bed: { i: 1, from: 0, fadeIn: 1.0, len: outAt + XF, fadeOut: XF },
     caps: [cap(0.3, 2.8, 'LOST', 'SIGNAL LOST.')] });
-  // 12. how it was built: the Kiro side of the project (real repo paths and counts), over a quiet CC0 piano bed
+  // 12. how it was built: the Kiro side of the project (real repo paths and counts), over Possession's outro
   const L0 = 160, K = (text, y, at, color = 'ink', px = 10, scale = 2) => ({ text, px, scale, color, y, at, type: 0.5, align: 'l', x: L0 });
   s.push({ name: 'KIRO', face: false, dur: 16,
-    bed: { i: 3, from: 0, fadeIn: 1.0, toEnd: true, fadeOut: 2.5 },   // curtain call: Lantern Jig from its top
+    bed: { i: 1, from: OUT0, delay: outAt - 2.8, fadeIn: XF, toEnd: true },   // Possession's outro to the end
     card: { lines: [
       { text: 'HOW IT WAS BUILT // KIRO CREW', px: 12, scale: 3, color: 'acc', weight: '700', y: 120, at: 0.1, align: 'l', x: L0, bar: true },
       K('1 lead agent plans, writes contracts, accepts every delivery', 250, 0.8),
@@ -151,8 +155,8 @@ export function pieces(S) {
   let last = null;
   for (const s of S) {
     if (s.bed) {
-      const b = s.bed, dur = b.toEnd ? null : s.n / FPS;
-      P.push({ i: b.i, from: b.from, dur: dur ?? 0, toEnd: !!b.toEnd, at: s.V0, fadeIn: b.fadeIn, fadeOut: b.fadeOut, tail: b.tail });
+      const b = s.bed, dur = b.toEnd ? null : (b.len ?? s.n / FPS);
+      P.push({ i: b.i, from: b.from, dur: dur ?? 0, toEnd: !!b.toEnd, at: s.V0 + (b.delay || 0), fadeIn: b.fadeIn, fadeOut: b.fadeOut, tail: b.tail });
       last = null;
     }
     if (!s.track) { if (!s.bed) last = null; continue; }
