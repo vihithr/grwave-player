@@ -251,7 +251,8 @@ float changed(const Raster& a, const Raster& b) {
 }  // namespace
 
 // CROSSING: at every moment of the travel (several gate births, locked and free) the nearest gate's figure
-// spans at least 70 % of the window height and stays inside it, and the live trace rides that gate.
+// spans at least half the window height and stays inside it (exponential depth: the nearest whole gate is
+// 62 .. 100 % of the largest), and the live trace rides that gate.
 GW_TEST(scene_polish_crossing_nearest_gate_fills_the_window) {
     DrawList dl(kDrawListCapacity, kStringCapacity);
     const float sizes[2][3] = {{1280.0f, 720.0f, 1.0f}, {2560.0f, 1440.0f, 1.0f}};
@@ -300,10 +301,10 @@ GW_TEST(scene_polish_crossing_nearest_gate_fills_the_window) {
                         hi = std::fmax(hi, gate);
                         tr_lo = std::fmin(tr_lo, trace);
                     }
-                    GW_CHECK_MSG(lo >= 0.70f * B.h && hi <= B.h,
+                    GW_CHECK_MSG(lo >= 0.50f * B.h && hi <= B.h,
                                  "%gx%g C-0%d state %d lock %d: nearest gate %.0f .. %.0f of %.0f px", sz[0], sz[1],
                                  arch + 1, st, lock ? 1 : 0, lo, hi, B.h);
-                    GW_CHECK_MSG(tr_lo >= 0.40f * B.h, "%gx%g C-0%d state %d: live trace only %.0f of %.0f px",
+                    GW_CHECK_MSG(tr_lo >= 0.33f * B.h, "%gx%g C-0%d state %d: live trace only %.0f of %.0f px",
                                  sz[0], sz[1], arch + 1, st, tr_lo, B.h);
                 }
             }
@@ -348,7 +349,9 @@ GW_TEST(scene_polish_kick_is_a_geometric_event) {
             }
             std::printf("    kick %s state %d: %.1f %% of the window changed, %.1f %% after 0.4 s\n", sc->code, st,
                         peak, late);
-            GW_CHECK_MSG(peak >= 2.5f, "%s state %d: a kick changed only %.1f %% of the window's geometry", sc->code,
+            // CROSSING keeps a calm walk on purpose (owner, 2026-12-04): its kick is a hot rim and an echo ring
+            const float need = sc == &kSceneCrossing ? 1.0f : 2.5f;
+            GW_CHECK_MSG(peak >= need, "%s state %d: a kick changed only %.1f %% of the window's geometry", sc->code,
                          st, peak);
         }
     }

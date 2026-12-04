@@ -5,25 +5,25 @@
 // Ported from the prior DIVE layout: exponential gate spacing (one octave of depth per gate), the nearest
 // gate reading live PCM while older gates replay their own quantised snapshot (one per gate birth), the PCM
 // trace running inside the rim at 0.9 radius with a signed-square excursion that grows with distance, the
-// rim stepping to a hot 2 px on the hit, corridor struts between consecutive gates, a fixed aiming ring,
-// the vanishing point moved at most 6 units by pan, an elastic travel clock on low_hold / low_hit.
+// rim stepping to a hot 2 px on the hit, corridor struts between consecutive gates, outer wireframe solids,
+// a fixed aiming ring, the vanishing point moved at most 6 units by pan, a steady travel clock.
 // Upgraded for GRʷAVE: gates are the archetype's threshold (alchemy circle / flower arch / seal frame /
-// torii) instead of octagons once awake, travel locks to one gate per bar when the tempo grid is trusted
-// (still elastic, with a phase pull so gates are born on the downbeat), older gates replay their snapshot
-// only (no live share: data never lies), the band-driven vertex marks replace the autonomous beacons.
+// torii) instead of octagons once awake, older gates replay their snapshot only (no live share: data never
+// lies), the band-driven vertex marks replace the autonomous beacons, and the gate you pass through is drawn
+// whole as it sweeps out past the window.
 //
 // Feature -> visual:
 //   scope (live)            nearest gate's trace: excursion = sample (signed square), L / R in alternating sectors
 //   scope (snapshots)       gate j behind the nearest replays the snapshot taken j gate births ago
-//   low_hold / low_hit      travel speed (gates/s), elastic clock; locked: one gate per bar
-//   kick (kit::Kick)        the corridor lurches up to 0.7 of a gate spacing towards you (every gate grows,
-//                           settling in ~0.2 s), the nearest rim turns hot and thickens by up to 4 units
-//   depth                   perspective: gate size = 1 / distance (24 gates, 1.14x per spacing), rim weight and
-//                           alpha fall with distance, rails converge on the vanishing point; the nearest gate
-//                           fills 76 .. 88 % of the window height; the one leaving rushes at the camera (up
-//                           to ~9x, its full figure and its last waveform drawn over the corridor) and fades
-//                           only as you pass under it
-//   travel clock            corridor motes stream outward along their rays at the gates' speed
+//   low_hold                walking pace (0.30 .. 0.58 gates/s), eased over 1.5 s: a steady walk, never a jolt
+//   kick (kit::Kick)        the nearest rim turns hot and thickens by up to 4 units (the corridor does not move)
+//   depth                   exponential: 1.6x in size per gate, 8 gates, rim weight and alpha fall with
+//                           distance, rails converge on the vanishing point; the nearest whole gate spans
+//                           62 .. 100 % of the largest size; the one you pass through keeps growing (up to
+//                           ~5.6x, its full figure and its last waveform drawn over the corridor) and fades
+//                           as you pass under it
+//   outer solids            seven wireframe solids outside the walls approach and sweep past (parallax);
+//                           a hot band (> 0.72) lights its solid
 //   band[b]                 eight vertex marks on the two nearest gates: cross arm = band value, hot > 0.72
 //   pan                     vanishing point +-6 units
 // States: DORMANT octagon gates in data slots, slowly turning; AWAKE the archetype threshold in accents
@@ -46,9 +46,8 @@ namespace {
 
 using kit::Line;
 
-constexpr int kGates = 24;         // gates in flight behind the one leaving past the camera
-constexpr float kZ0 = 7.0f;        // camera distance (in gate spacings) of the nearest gate at its largest:
-                                   // consecutive gates differ by (kZ0 + 1) / kZ0 = 1.14 in size
+constexpr int kGates = 8;          // the passing gate, the nearest whole gate and 7 receding behind it
+constexpr float kStep = 1.6f;      // size ratio between consecutive gates (exponential depth, as in DIVE)
 constexpr int kSnaps = 8;          // waveform snapshots (one per gate birth)
 constexpr int kMaxV = 28;          // contour vertices
 constexpr int kMarks = 8;
@@ -331,17 +330,11 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     const bool live_ok = f.scope && f.scope->valid > 0;
     if (mu.jumped) m.snap_count = 0;
 
-    // ---- travel: elastic on low_hold / low_hit; locked = one gate per bar with a pull onto the downbeat
+    // ---- travel: a steady walk. The pace follows the held low end slowly (1.5 s), never the single hit, so
+    // the corridor glides instead of twitching on every kick; a hold or a pause stops it.
     if (mu.dt > 0.0f) {
-        if (mu.locked) {
-            const float per_bar = mu.bpm / 240.0f;
-            float err = mu.bar_phase - static_cast<float>(m.travel.t - std::floor(m.travel.t));
-            if (err > 0.5f) err -= 1.0f;
-            if (err < -0.5f) err += 1.0f;
-            m.rate = maxf(0.05f, per_bar * (0.8f + 0.3f * mu.hold + 0.5f * mu.hit) + 0.8f * per_bar * err);
-        } else {
-            m.rate = 0.26f + 0.24f * mu.hold + 0.55f * mu.hit;
-        }
+        const float target = 0.30f + 0.28f * mu.hold;
+        m.rate += (target - m.rate) * (1.0f - std::exp(-mu.dt / 1.5f));
         m.travel.step(mu.dt, true, m.rate);
     }
     const long base = static_cast<long>(std::floor(m.travel.t));
@@ -367,40 +360,33 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     Contour con;
     make_contour(form, con);
     const float vx = T.cx() + clampf(ft.pan, -1.0f, 1.0f) * 6.0f * u, vy = T.cy();
-    // Perspective corridor: gates stand one spacing apart in depth; a gate at camera distance z (in spacings)
-    // has half-height smax * kZ0 / z. g[1] is the nearest whole gate (kZ0 .. kZ0 + 1 away: 88 .. 100 % of the
-    // largest size), g[0] is the gate leaving past the camera (it sweeps out over the window edges and fades),
-    // g[2..] recede towards the vanishing point.
+    // Exponential corridor (one step of kStep in size per gate, as in the prior DIVE): a gate of index i has
+    // half-height smax * kStep^(frac - i). g[1] is the nearest whole gate (smax / kStep .. smax, it carries the
+    // live trace), g[2..] recede to the vanishing point, g[0] is the gate you are passing through: it keeps
+    // growing, faster as it closes in, sweeps out past the window edges and fades as you pass under it.
     const float smax = minf((0.5f * T.h - 2.0f * u) / con.ey, (0.5f * T.w - 8.0f * u) / con.ex);
     const float frac = static_cast<float>(m.travel.t - std::floor(m.travel.t));
-    const float rot = static_cast<float>(std::fmod(m.travel.t * 0.75, 6.283185307179586));
-    // a kick lurches the whole corridor forward by up to 0.7 of a spacing (visual only: the travel clock
-    // and the gate count are untouched) and decays with the kick
-    const float push = 0.7f * kick * kick;   // squared: settles in ~0.2 s (half the kick's time constant)
+    const float rot = static_cast<float>(std::fmod(m.travel.t * 0.24, 6.283185307179586));   // a slow, even turn
 
     Gate g[kGates + 1];
     for (int i = 0; i <= kGates; ++i) {
         Gate& G = g[i];
-        const float z = kZ0 + static_cast<float>(i) - frac - push;
         G.age = base + i;   // invariant while the gate travels: i drops by one when base steps
-        G.s = smax * kZ0 / maxf(z, 0.5f);
-        if (i == 1) G.s = minf(G.s, smax);   // the nearest gate never leaves the window
+        G.s = smax * std::pow(kStep, frac - static_cast<float>(i));
         G.q = minf(1.0f, G.s / smax);
         G.rot = form < 0 ? static_cast<float>(G.age % 17) * 0.38f + rot : 0.0f;
-        float a = 0.1f + 0.9f * std::pow(G.q, 1.5f);
+        // depth cue: born out of the far dark, full on the near gates
+        float a = clamp01(0.15f + 0.85f * std::pow(G.q, 0.8f));
+        if (i == kGates) a *= frac;
         if (i == 0) {
-            // the gate you walk through: from the nearest slot (p = 0) it rushes at the camera (p = 1), swells
-            // past the window edges and fades only as you pass under it
-            const float p = clamp01(kZ0 - z);
-            G.s = smax * kZ0 / (kZ0 - p * (kZ0 - 0.75f));
+            G.s = smax * std::pow(kStep, frac) * (1.0f + 2.2f * frac * frac);   // up to ~5.6x: off screen
             G.q = 1.0f;
-            a = 1.0f - smooth01(clamp01((p - 0.5f) / 0.5f));
+            a = 1.0f - smooth01(clamp01((frac - 0.35f) / 0.65f));
         }
-        if (i == kGates) a *= clamp01(kZ0 + static_cast<float>(kGates) - z);   // born out of the far dark
         G.a = clamp01(a);
         // line weight falls with distance: 2.4 units on the nearest gate, a hairline far away; the passing
-        // gate thickens as it closes in (up to 9 units)
-        G.lw = i == 0 ? maxf(hair, kit::snap(minf(9.0f * u, 2.4f * u * std::pow(G.s / smax, 0.7f)), hair))
+        // gate thickens as it closes in (up to 7 units)
+        G.lw = i == 0 ? maxf(hair, kit::snap(minf(7.0f * u, 2.4f * u * std::pow(G.s / smax, 0.6f)), hair))
                       : maxf(hair, kit::snap(2.4f * u * std::pow(G.q, 1.6f), hair));
         G.on = G.a > 0.02f && G.s >= 3.0f * hair;
     }
@@ -430,25 +416,54 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     k.color(dl, kSlotInkDim, 0.55f);
     dl.arc(T.cx(), T.cy(), 42.0f * u, 0.0f, kTau, hair);
 
-    // ---- motes in the corridor air: they ride the travel clock, so they stream past you exactly as fast as
-    // the gates do (and stop when the music holds); each one is a short streak along its ray, longer close up
+    // ---- outer void: a few wireframe solids outside the walls, approaching on the same exponential law at a
+    // slightly faster pace (parallax) and sweeping past the window edges: the sense of moving forward
     {
-        constexpr int kMotes = 44;
-        const float zf = static_cast<float>(kGates);
-        for (int d = 0; d < kMotes; ++d) {
-            const unsigned h = static_cast<unsigned>(d) * 2654435761u;
-            const float ang = kTau * hash01(h + 3u);
-            const float rr = 0.35f + 1.3f * hash01(h + 7u);   // in gate half-heights: inside and around the rims
-            const float ph = static_cast<float>(std::fmod(hash01(h + 11u) * zf + m.travel.t + push, zf)) / zf;
-            const float z = 0.9f + (1.0f - ph) * zf;          // far .. close
-            const float s0 = smax * kZ0 / z, s1 = smax * kZ0 / (z + 0.35f + 0.6f * kick);
-            const float cs = std::cos(ang), sn = std::sin(ang);
-            const float x0 = vx + cs * rr * s0, y0 = vy + sn * rr * s0;
-            const float x1 = vx + cs * rr * s1, y1 = vy + sn * rr * s1;
-            const float ma = 0.55f * clamp01(1.4f * ph) * clamp01((z - 0.9f) * 1.5f);
-            if (ma < 0.02f) continue;
-            k.color(dl, acc ? k.acc(d % 3 ? kAccentField : kAccent2) : kSlotInkDim, ma);
-            clipped_line(dl, T, x1, y1, x0, y0, z < 4.0f ? maxf(hair, kit::snap(1.5f * u, hair)) : hair);
+        constexpr int kSolids = 7;
+        for (int i = 0; i < kSolids; ++i) {
+            const float uo = static_cast<float>(std::fmod(m.travel.t * 0.16 + static_cast<double>(i) / kSolids, 1.0));
+            const float theta = static_cast<float>(i) * 2.39996f + 0.4f * rot;
+            const float dist = 1.6f + 0.5f * static_cast<float>(i % 3);
+            const float size = smax * 0.035f * std::pow(40.0f, uo);
+            const float ox = vx + dist * size * std::cos(theta), oy = vy + dist * size * std::sin(theta);
+            const float bv = f.bands ? unit(f.bands[(i * 6 + 2) % kBandCount]) : 0.0f;
+            const float s = minf(0.3f * smax, size * (0.26f + 0.12f * bv));   // half-size
+            const float depth = 1.0f - uo;
+            const float oa = clamp01(4.0f * uo) * (0.25f + 0.45f * depth);
+            if (s < 2.0f * hair || oa < 0.02f) continue;
+            k.color(dl, bv > 0.72f ? (acc ? k.acc(kAccentHot) : kSlotWarn) : (acc ? k.acc(kAccentInk) : kSlotInkDim), oa);
+            auto P = [&](float dx, float dy, float sh, float* x, float* y) {
+                *x = vx + (ox - vx + dx) * sh;
+                *y = vy + (oy - vy + dy) * sh;
+            };
+            // front face, a back face shrunk toward the vanishing point, and the legs between them
+            const int kind = i % 3;
+            float fx[4], fy[4];
+            int n = 4;
+            if (kind == 0) {   // cube
+                const float q[8] = {-s, -s, s, -s, s, s, -s, s};
+                for (int j = 0; j < 4; ++j) fx[j] = q[2 * j], fy[j] = q[2 * j + 1];
+            } else if (kind == 1) {   // monolith
+                const float w = 0.38f * s, h = 1.5f * s;
+                const float q[8] = {-w, -h, w, -h, w, h, -w, h};
+                for (int j = 0; j < 4; ++j) fx[j] = q[2 * j], fy[j] = q[2 * j + 1];
+            } else {   // prism
+                const float q[6] = {0.0f, -s, s, 0.8f * s, -s, 0.8f * s};
+                for (int j = 0; j < 3; ++j) fx[j] = q[2 * j], fy[j] = q[2 * j + 1];
+                n = 3;
+            }
+            for (int j = 0; j < n; ++j) {
+                const int jn = (j + 1) % n;
+                float ax, ay, bx, by;
+                for (float sh : {1.0f, 0.78f}) {
+                    P(fx[j], fy[j], sh, &ax, &ay);
+                    P(fx[jn], fy[jn], sh, &bx, &by);
+                    clipped_line(dl, T, ax, ay, bx, by, hair);
+                }
+                P(fx[j], fy[j], 1.0f, &ax, &ay);
+                P(fx[j], fy[j], 0.78f, &bx, &by);
+                clipped_line(dl, T, ax, ay, bx, by, hair);
+            }
         }
     }
 
@@ -502,6 +517,17 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
             if (is_near && k.surge > 0.02f) dl.set_glow(0.55f * k.surge);
             k.color(dl, hot ? (k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk) : slot, hot ? 1.0f : G.a);
             dl.polyline(hot ? G.lw + kit::snap(4.0f * u * kick, hair) : G.lw, con.n + 1, rim);
+            // the kick's echo: a copy of the rim runs down the corridor away from you and fades with the kick
+            if (is_near && kick > 0.05f && !f.reduced_motion) {
+                const float e = 0.88f - 0.4f * (1.0f - kick);
+                float er[2 * (kMaxV + 1)];
+                for (int j = 0; j <= con.n; ++j) {
+                    er[2 * j] = vx + (rim[2 * j] - vx) * e;
+                    er[2 * j + 1] = vy + (rim[2 * j + 1] - vy) * e;
+                }
+                k.color(dl, k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk, 0.8f * kick);
+                dl.polyline(maxf(hair, kit::snap(2.0f * u * kick, hair)), con.n + 1, er);
+            }
             dl.set_glow(0.0f);
         }
         // trace: live on the nearest gate, the snapshot of (i - near) births ago behind it
@@ -592,7 +618,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     dl.rect_stroke(T.x, T.y, T.w, T.h, hair);
     for (int cn : {shapes::kTL, shapes::kTR, shapes::kBR, shapes::kBL}) forms::corner(dl, k, T, cn, 14.0f * u);
     {
-        const char* title = "THRESHOLD // 24-GATE";
+        const char* title = "THRESHOLD // 8-GATE";
         Line sl;
         sl.t.append("ECHO ");
         sl.t.append_uint(static_cast<unsigned>(m.snap_count > 0 ? m.snap_count - 1 : 0), 1);
@@ -617,7 +643,6 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         l.t.append("  RATE ");
         l.t.append_fixed2(m.rate);
         l.t.append("/S");
-        if (mu.locked) l.t.append("  1 GATE/BAR");
         k.color(dl, kSlotHud, 1.0f);
         pixel_font::draw(dl, B.x + pad, ry, px, l.str(), kAlignLeft, 1.0f, f.text_sink);
         k.color(dl, kSlotHudDim, 1.0f);
