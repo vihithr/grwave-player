@@ -568,14 +568,17 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         const float gs = minf(sh, sw * 0.5f);
         const float rise = fr.reduced_motion ? 0.0f : (1.0f - k.surge) * 0.25f * gs;
         const Rect gb{B.cx() - 0.5f * gs, hz - gs + rise, gs, gs};
-        // A shadow is solid: every masked cell, not a spectrum fill.
-        static const float kSolid[kBandCount] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-                                                 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
-        glyph::matrix(dl, k.a->emblem, gb, kSolid, kBandCount, 1.0f, 0.9f, kSlotVoid, 0.8f * k.surge * k.alpha,
-                      k.acc(kAccentInk), 0.0f);
-        dl.set_glow(glow * 0.6f);
-        k.color(dl, k.acc(kAccentHot), 0.45f * k.surge);
-        glyph::stroke(dl, k.a->emblem, glyph::Xform{gb.x, gb.y, gs, 0}, maxf(hair, gs * 0.006f));
+        // A shadow is solid: the emblem's own silhouette (clean edge, no square cells past it) ...
+        k.color(dl, kSlotVoid, 0.8f * k.surge);
+        glyph::fill(dl, k.a->emblem, glyph::Xform{gb.x, gb.y, gs, 0});
+        // ... then the shared emblem on it: lit dots inside the outline, a bright outline, flaring eyes
+        forms::Look ke = k;
+        ke.alpha = k.alpha * 0.55f * smooth01(clamp01(2.0f * k.surge));
+        ke.time = s.t;   // eye flicker on the scene clock: frozen on pause
+        const float hit = fr.feat ? unit(fr.feat->low_hit) : 0.0f;
+        const float eye = 0.6f * k.alpha * smooth01(k.surge) * (0.55f + 0.45f * hit);
+        const float es = gs / 0.8f;   // forms::emblem draws at 0.8 of its box
+        forms::emblem(dl, ke, Rect{gb.cx() - 0.5f * es, gb.cy() - 0.5f * es, es, es}, fr.bands, kBandCount, eye);
         dl.set_glow(0.0f);
     }
 

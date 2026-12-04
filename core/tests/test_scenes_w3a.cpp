@@ -145,7 +145,18 @@ int w3a_bop = -1;
 
 bool w3a_inside(const DrawList& dl, Rect B, float slack) {
     bool ok = true;
+    bool clipped = false;   // a CLIP_RECT inside the window is in force: the painter cuts what lies past it
     w3a_walk(dl, [&](int op, int, const float* a, int argc) {
+        if (op == kOpClipRect) {
+            clipped = clipped || (a[0] >= B.x - slack && a[1] >= B.y - slack && a[0] + a[2] <= B.right() + slack &&
+                                  a[1] + a[3] <= B.bottom() + slack);
+            return;
+        }
+        if (op == kOpClipReset) {
+            clipped = false;
+            return;
+        }
+        if (clipped) return;
         auto pt = [&](float x, float y) {
             if (x < B.x - slack || x > B.right() + slack || y < B.y - slack || y > B.bottom() + slack) {
                 if (ok) w3a_bx = x, w3a_by = y, w3a_bop = op;
@@ -183,8 +194,11 @@ void w3a_fresh(const Scene& sc) {
 int traces(const DrawList& dl, int n, float cx, float* widest) {
     int count = 0;
     float w = 0.0f;
+    bool clipped = false;   // the gate passing the camera is drawn under a clip: not one of the corridor traces
     w3a_walk(dl, [&](int op, int, const float* a, int argc) {
-        if (op != kOpPolyline || static_cast<int>(a[1]) != n) return;
+        if (op == kOpClipRect) clipped = true;
+        if (op == kOpClipReset) clipped = false;
+        if (clipped || op != kOpPolyline || static_cast<int>(a[1]) != n) return;
         ++count;
         float e = 0.0f;
         for (int j = 2; j + 1 < argc; j += 2) e = std::fmax(e, std::fabs(a[j] - cx));

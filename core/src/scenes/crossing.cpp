@@ -20,7 +20,10 @@
 //                           settling in ~0.2 s), the nearest rim turns hot and thickens by up to 4 units
 //   depth                   perspective: gate size = 1 / distance (24 gates, 1.14x per spacing), rim weight and
 //                           alpha fall with distance, rails converge on the vanishing point; the nearest gate
-//                           fills 76 .. 88 % of the window height and the one leaving sweeps out past the edges
+//                           fills 76 .. 88 % of the window height; the one leaving rushes at the camera (up
+//                           to ~9x, its full figure and its last waveform drawn over the corridor) and fades
+//                           only as you pass under it
+//   travel clock            corridor motes stream outward along their rays at the gates' speed
 //   band[b]                 eight vertex marks on the two nearest gates: cross arm = band value, hot > 0.72
 //   pan                     vanishing point +-6 units
 // States: DORMANT octagon gates in data slots, slowly turning; AWAKE the archetype threshold in accents
@@ -384,12 +387,21 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         if (i == 1) G.s = minf(G.s, smax);   // the nearest gate never leaves the window
         G.q = minf(1.0f, G.s / smax);
         G.rot = form < 0 ? static_cast<float>(G.age % 17) * 0.38f + rot : 0.0f;
-        float a = i == 0 ? clamp01(z - (kZ0 - 1.0f)) : 0.1f + 0.9f * std::pow(G.q, 1.5f);
-        if (i == 0) a *= a;
+        float a = 0.1f + 0.9f * std::pow(G.q, 1.5f);
+        if (i == 0) {
+            // the gate you walk through: from the nearest slot (p = 0) it rushes at the camera (p = 1), swells
+            // past the window edges and fades only as you pass under it
+            const float p = clamp01(kZ0 - z);
+            G.s = smax * kZ0 / (kZ0 - p * (kZ0 - 0.75f));
+            G.q = 1.0f;
+            a = 1.0f - smooth01(clamp01((p - 0.5f) / 0.5f));
+        }
         if (i == kGates) a *= clamp01(kZ0 + static_cast<float>(kGates) - z);   // born out of the far dark
         G.a = clamp01(a);
-        // line weight falls with distance: 2.4 units on the nearest gate, a hairline far away
-        G.lw = maxf(hair, kit::snap(2.4f * u * std::pow(G.q, 1.6f), hair));
+        // line weight falls with distance: 2.4 units on the nearest gate, a hairline far away; the passing
+        // gate thickens as it closes in (up to 9 units)
+        G.lw = i == 0 ? maxf(hair, kit::snap(minf(9.0f * u, 2.4f * u * std::pow(G.s / smax, 0.7f)), hair))
+                      : maxf(hair, kit::snap(2.4f * u * std::pow(G.q, 1.6f), hair));
         G.on = G.a > 0.02f && G.s >= 3.0f * hair;
     }
     const int near = 1;
@@ -417,6 +429,28 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     }
     k.color(dl, kSlotInkDim, 0.55f);
     dl.arc(T.cx(), T.cy(), 42.0f * u, 0.0f, kTau, hair);
+
+    // ---- motes in the corridor air: they ride the travel clock, so they stream past you exactly as fast as
+    // the gates do (and stop when the music holds); each one is a short streak along its ray, longer close up
+    {
+        constexpr int kMotes = 44;
+        const float zf = static_cast<float>(kGates);
+        for (int d = 0; d < kMotes; ++d) {
+            const unsigned h = static_cast<unsigned>(d) * 2654435761u;
+            const float ang = kTau * hash01(h + 3u);
+            const float rr = 0.35f + 1.3f * hash01(h + 7u);   // in gate half-heights: inside and around the rims
+            const float ph = static_cast<float>(std::fmod(hash01(h + 11u) * zf + m.travel.t + push, zf)) / zf;
+            const float z = 0.9f + (1.0f - ph) * zf;          // far .. close
+            const float s0 = smax * kZ0 / z, s1 = smax * kZ0 / (z + 0.35f + 0.6f * kick);
+            const float cs = std::cos(ang), sn = std::sin(ang);
+            const float x0 = vx + cs * rr * s0, y0 = vy + sn * rr * s0;
+            const float x1 = vx + cs * rr * s1, y1 = vy + sn * rr * s1;
+            const float ma = 0.55f * clamp01(1.4f * ph) * clamp01((z - 0.9f) * 1.5f);
+            if (ma < 0.02f) continue;
+            k.color(dl, acc ? k.acc(d % 3 ? kAccentField : kAccent2) : kSlotInkDim, ma);
+            clipped_line(dl, T, x1, y1, x0, y0, z < 4.0f ? maxf(hair, kit::snap(1.5f * u, hair)) : hair);
+        }
+    }
 
     // ---- corridor rails: eight rails between consecutive gates, from the nearest gate out to the window
     // edge, and from the farthest gate on to the vanishing point
@@ -498,19 +532,6 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         dl.polyline(is_near ? maxf(hair, kit::snap(1.5f * u, hair)) : hair, kScopePoints + 1, tr);
         dl.set_glow(0.0f);
     }
-    // the leaving gate: its rim sweeps out over the window edge (clipped to the screen) and fades
-    if (g[0].on) {
-        const View v = view(g[0]);
-        k.color(dl, stage_slot(g[0].age), g[0].a);
-        float x0, y0, x1, y1;
-        v.p(con.xy[0], con.xy[1], &x0, &y0);
-        for (int j = 1; j <= con.n; ++j) {
-            v.p(con.xy[2 * (j % con.n)], con.xy[2 * (j % con.n) + 1], &x1, &y1);
-            clipped_line(dl, T, x0, y0, x1, y1, g[0].lw);
-            x0 = x1;
-            y0 = y1;
-        }
-    }
     // band marks on the two nearest gates (cross arm = band value)
     for (int i = near; i <= near + 1; ++i) {
         if (!g[i].on || !f.bands) continue;
@@ -529,6 +550,43 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
                 dl.line(x, y - arm, x, y + arm, aw);
             }
         }
+    }
+    // ---- the gate you are passing through, nearest of all: its whole figure (rim, beams, flowers, stamps)
+    // and the waveform it carried when it was the live gate rush out past the window edges, clipped to the
+    // screen. It is drawn over the corridor, so you read it as passing in front of everything else.
+    if (g[0].on) {
+        const Gate& G = g[0];
+        const View v = view(G);
+        const int slot = stage_slot(G.age);
+        dl.clip_reset();
+        dl.clip_rect(c.clip.x, c.clip.y, c.clip.w, c.clip.h);
+        dl.clip_rect(T.x, T.y, T.w, T.h);
+        if (k.surge > 0.02f) dl.set_glow(0.5f * k.surge);
+        if (acc) structure(dl, k, v, form, G.a, k.r2 * G.a, 1.0f, G.lw, hair, u);
+        float rim[2 * (kMaxV + 1)];
+        for (int j = 0; j < con.n; ++j) v.p(con.xy[2 * j], con.xy[2 * j + 1], &rim[2 * j], &rim[2 * j + 1]);
+        rim[2 * con.n] = rim[0];
+        rim[2 * con.n + 1] = rim[1];
+        k.color(dl, slot, G.a);
+        dl.polyline(G.lw, con.n + 1, rim);
+        if (m.snap_count > 0) {
+            const int8_t* snap = m.snap[m.snap_head];
+            float tr[2 * (kScopePoints + 1)];
+            for (int s = 0; s < kScopePoints; ++s) {
+                float ux, uy;
+                at(con, static_cast<float>(s) / kScopePoints, &ux, &uy);
+                const float smp = static_cast<float>(snap[s]) / 127.0f;
+                const float r = 0.86f - 0.2f * smp * std::fabs(smp);
+                v.p(con.cx0 + (ux - con.cx0) * r, con.cy0 + (uy - con.cy0) * r, &tr[2 * s], &tr[2 * s + 1]);
+            }
+            tr[2 * kScopePoints] = tr[0];
+            tr[2 * kScopePoints + 1] = tr[1];
+            k.color(dl, acc ? k.acc(kAccent3) : kSlotInk, 0.8f * G.a);
+            dl.polyline(maxf(hair, kit::snap(0.6f * G.lw, hair)), kScopePoints + 1, tr);
+        }
+        dl.set_glow(0.0f);
+        dl.clip_reset();
+        dl.clip_rect(c.clip.x, c.clip.y, c.clip.w, c.clip.h);
     }
     k.color(dl, kSlotInkDim, 0.8f);
     dl.rect_stroke(T.x, T.y, T.w, T.h, hair);

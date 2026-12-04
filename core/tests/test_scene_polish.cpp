@@ -272,7 +272,11 @@ GW_TEST(scene_polish_crossing_nearest_gate_fills_the_window) {
                         // 30 points) are concentric on the vanishing point, so the nearest gate is their union;
                         // the window's corner glyphs sit outside the central 80 % and are left out
                         float g0 = 1e9f, g1 = -1e9f, trace = 0.0f;
+                        bool clipped = false;   // the gate passing the camera (drawn under a clip) is left out
                         walk(dl, [&](int op, const float* a, int argc) {
+                            if (op == kOpClipRect) clipped = true;
+                            if (op == kOpClipReset) clipped = false;
+                            if (clipped) return;
                             if (op != kOpPolyline && op != kOpPolygon) return;
                             const int first = op == kOpPolyline ? 2 : 1;
                             const int n = static_cast<int>(a[first - 1]);

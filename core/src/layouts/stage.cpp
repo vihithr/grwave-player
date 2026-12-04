@@ -259,8 +259,10 @@ void field_emblem(DrawList& dl, const Geo& g, const Frame& f, const Scene& scene
     else if (&scene == &kSceneProcession || &scene == &kSceneEmfSweep) gain = 0.7f * (1.0f - k.surge);
     else if (&scene == &kSceneEvpRecorder) gain = 0.8f;                                   // spool labels in POSSESSED
     else if (&scene == &kSceneSpectralRecord) gain = 0.5f;                                // dense print: quieter
-    // 0.13 + 0.04 + 0.05 = 0.22 at full POSSESSED: the field cap (§5)
-    const float a = gain * (0.13f * k.r1 + 0.04f * k.r2 + 0.05f * k.surge);
+    // 0.13 + 0.04 + 0.05 = 0.22 at full POSSESSED: the field cap (§5). EVP RECORDER's emblem stands
+    // between the reels (no text behind it): in POSSESSED it rises like the S-01 emblem (owner, 2026-12-04).
+    float a = gain * (0.13f * k.r1 + 0.04f * k.r2 + 0.05f * k.surge);
+    if (&scene == &kSceneEvpRecorder) a += 0.42f * smooth01(k.surge);
     if (a <= 0.005f) return;
     // centred, clear of the scene's top and bottom readout rows; it swells a little as the costume takes over
     const float su = scene_u(g);

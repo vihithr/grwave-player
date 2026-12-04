@@ -479,9 +479,22 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     if (k.r2 > 0.01f && k.a->emblem.matrix) {
         const float gs = minf(L.h * 0.9f, (pen_x - x_ink) * 0.5f);
         const Rect gb{x_ink + 0.5f * (pen_x - x_ink) - 0.5f * gs, L.cy() - 0.5f * gs, gs, gs};
-        const float wa = minf(0.22f, 0.08f * k.r2 + 0.14f * k.surge) * k.alpha;
-        glyph::matrix(dl, k.a->emblem, gb, fr.bands, kBandCount, k.surge, 0.7f, k.acc(kAccentField), wa,
-                      k.acc(kAccentField), 0.35f * wa);
+        // MANIFEST: a faint watermark; it hands over to the shared emblem as the costume peaks
+        const float wa = 0.08f * k.r2 * (1.0f - smooth01(k.surge)) * k.alpha;
+        if (wa > 0.004f)
+            glyph::matrix(dl, k.a->emblem, gb, fr.bands, kBandCount, k.surge, 0.7f, k.acc(kAccentField), wa,
+                          k.acc(kAccentField), 0.35f * wa);
+        // POSSESSED: the shared emblem behind the pens (lit dots inside a bright outline, flaring eyes)
+        if (k.surge > 0.02f) {
+            const float es = minf(L.h, gs / 0.8f);   // forms::emblem draws at 0.8 of its box
+            forms::Look ke = k;
+            ke.alpha = k.alpha * 0.6f * smooth01(clamp01(2.0f * k.surge));
+            ke.time = 0.006f * s.paper;   // eye flicker on the paper clock: frozen on pause
+            const float hit = fr.feat ? unit(fr.feat->low_hit) : 0.0f;
+            const float eye = 0.6f * k.alpha * smooth01(k.surge) * (0.55f + 0.45f * hit);
+            forms::emblem(dl, ke, Rect{gb.cx() - 0.5f * es, gb.cy() - 0.5f * es, es, es}, fr.bands, kBandCount, eye);
+            dl.set_glow(0.0f);
+        }
     }
 
     // ---- event channel: a faint guide through the lanes (under the traces) and a tick per anomaly

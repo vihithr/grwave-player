@@ -267,10 +267,14 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
     // ---- POSSESSED: the emblem surfaces at the centre; range rings ripple outward
     if (k.surge > 0.02f) {
         if (k.a->emblem.matrix) {
-            const float gs = R * 0.62f;
-            dl.set_glow(glow * 0.7f);
-            glyph::matrix(dl, k.a->emblem, Rect{cx - 0.5f * gs, cy - 0.5f * gs, gs, gs}, fr.bands, kBandCount, k.surge,
-                          0.72f, k.acc(kAccentHot), 0.9f * k.surge * k.alpha, k.acc(kAccentField), 0.25f * k.surge * k.alpha);
+            // the shared emblem: lit dots kept inside the outline, a bright outline on top, flaring eyes
+            const float gs = R * 0.62f / 0.8f;   // forms::emblem draws at 0.8 of its box
+            forms::Look ke = k;
+            ke.alpha = k.alpha * smooth01(clamp01(2.0f * k.surge));
+            ke.time = s.t;   // eye flicker on the scene clock: frozen on pause
+            const float hit = fr.feat ? unit(fr.feat->low_hit) : 0.0f;
+            const float eye = 0.6f * ke.alpha * smooth01(k.surge) * (0.55f + 0.45f * hit);
+            forms::emblem(dl, ke, Rect{cx - 0.5f * gs, cy - 0.5f * gs, gs, gs}, fr.bands, kBandCount, eye);
             dl.set_glow(0.0f);
         }
         if (!fr.reduced_motion) {
