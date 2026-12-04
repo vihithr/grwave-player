@@ -3,7 +3,7 @@
 
 import { STATE } from './audio/engine.js';
 import { OVERVIEW_POINTS, computeOverviewAsync } from './audio/overview.js';
-import { createSongMapJob, runSongMapJob } from './audio/songmap.js';
+import { createSongMapJob, runSongMapJob, resampleForSongMap } from './audio/songmap.js';
 
 export class Player {
   constructor({ engine, core, playlist }) {
@@ -87,6 +87,15 @@ export class Player {
     if (typeof core.songmapBegin !== 'function' || !buffer) return;
     if (token !== this._token || this.engine.buffer !== buffer) return;
     this._cancelSongMap();
+    // The analysis runs at one fixed rate on every device: the song map's sections depend on the frame grid, so a
+    // 44.1 kHz and a 48 kHz decode of the same file would otherwise plan different states.
+    resampleForSongMap(buffer).then((input) => {
+      if (token !== this._token || this.engine.buffer !== buffer) return;
+      this._runSongMap(input, core);
+    });
+  }
+
+  _runSongMap(buffer, core) {
     const job = createSongMapJob(buffer, core);
     this._songMapJob = job;
     runSongMapJob(job).then((state) => {

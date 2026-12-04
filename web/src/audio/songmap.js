@@ -9,8 +9,32 @@
 
 export const SONGMAP_CHUNK = 16384;     // GRWAVE_SONGMAP_CHUNK
 export const SONGMAP_WORK_UNITS = 6;    // work units per songmapStep call
+export const SONGMAP_RATE = 48000;      // analysis rate on every device (the native tools use the same)
 const SLICE_MS = 4;
 const IDLE_TIMEOUT_MS = 200;
+
+/**
+ * Resolves to the buffer resampled to SONGMAP_RATE (stereo kept, mono stays mono), or the buffer itself when it is
+ * already at that rate or OfflineAudioContext is missing / fails. The copy lives only as long as the job.
+ */
+export async function resampleForSongMap(buffer) {
+  if (!buffer || buffer.sampleRate === SONGMAP_RATE) return buffer;
+  const Ctx = typeof OfflineAudioContext !== 'undefined' ? OfflineAudioContext
+    : (typeof webkitOfflineAudioContext !== 'undefined' ? webkitOfflineAudioContext : null);   // eslint-disable-line no-undef
+  if (!Ctx) return buffer;
+  try {
+    const ch = Math.min(2, buffer.numberOfChannels);
+    const len = Math.max(1, Math.ceil(buffer.duration * SONGMAP_RATE));
+    const ctx = new Ctx(ch, len, SONGMAP_RATE);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    src.start(0);
+    return await ctx.startRendering();
+  } catch {
+    return buffer;
+  }
+}
 
 const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
