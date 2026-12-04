@@ -96,6 +96,7 @@ void build_stage(grwave_ctx* ctx, const Frame& f, float dt) {
     }
 
     if (!stage::replaces_scene(sh) && scene.build) {
+        stage::field_emblem(dl, g, f, scene, body, cur);   // field layer: under the scene, never over its data
         // Scene state advances once per frame: when the stage builds the scene twice (wipe or
         // crossfade), only one build gets dt, the other gets 0.
         SceneCtx sc{body, stage::scene_u(g), dt, cur, sh.cut_t, ctx->scene_mem(), body, stage::scene_px(g)};

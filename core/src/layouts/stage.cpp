@@ -8,6 +8,7 @@
 #include "render/shapes.h"
 #include "render/text_format.h"
 #include "render/theme_slots.h"
+#include "scenes/scene.h"
 
 namespace grwave {
 namespace stage {
@@ -248,6 +249,30 @@ void lost(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, Rect b)
 }
 
 }  // namespace
+
+void field_emblem(DrawList& dl, const Geo& g, const Frame& f, const Scene& scene, Rect b, const forms::Look& k) {
+    if (!g.valid || k.r1 <= 0.01f || !k.a) return;
+    // per-scene presence: where the scene draws the emblem itself, the field one steps aside
+    float gain = 1.0f;
+    if (&scene == &kSceneCandleCircle) return;                                            // emblem is its centre
+    if (&scene == &kSceneTelemetry || &scene == &kScenePolygraph) gain = 1.0f - k.r2;    // own MANIFEST watermark
+    else if (&scene == &kSceneProcession || &scene == &kSceneEmfSweep) gain = 0.7f * (1.0f - k.surge);
+    else if (&scene == &kSceneEvpRecorder) gain = 0.8f;                                   // spool labels in POSSESSED
+    else if (&scene == &kSceneSpectralRecord) gain = 0.5f;                                // dense print: quieter
+    // 0.13 + 0.04 + 0.05 = 0.22 at full POSSESSED: the field cap (§5)
+    const float a = gain * (0.13f * k.r1 + 0.04f * k.r2 + 0.05f * k.surge);
+    if (a <= 0.005f) return;
+    // centred, clear of the scene's top and bottom readout rows; it swells a little as the costume takes over
+    const float su = scene_u(g);
+    const float side = minf(b.w, b.h - 60.0f * su) * (1.0f + 0.06f * k.r2 + 0.08f * k.surge);
+    if (!(side > 24.0f)) return;
+    forms::Look fl = k;
+    fl.alpha = k.alpha * a;
+    dl.clip_rect(b.x, b.y, b.w, b.h);
+    forms::emblem(dl, fl, Rect{b.cx() - 0.5f * side, b.cy() - 0.5f * side, side, side}, f.bands, kBandCount);
+    dl.set_glow(0.0f);
+    dl.clip_reset();
+}
 
 void overlay(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, const Scene& scene, Rect b,
              const forms::Look& k) {

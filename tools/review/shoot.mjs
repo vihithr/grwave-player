@@ -6,7 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const OUT = path.join(HERE, 'shots'); mkdirSync(OUT, { recursive: true });
+// OUT=after: write into tools/review/after/ instead of shots/ (ONLY=after runs the polish check sequence)
+const OUT = path.join(HERE, process.env.OUT || 'shots'); mkdirSync(OUT, { recursive: true });
 const URL = process.env.URL || 'https://vihithr.github.io/grwave-player/';
 const DBG = 9393;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -49,6 +50,28 @@ if (process.env.ONLY === 'possessed') {
   await setup(4, 5); await at(84); await shot('14-S06-gate-C04-climax.png');
   await setup(2, 1); await at(90); await shot('15-S02-candle-C02-climax.png');
   writeFileSync(path.join(OUT, 'log-possessed.json'), JSON.stringify(log, null, 2));
+  process.exit(0);
+}
+if (process.env.ONLY === 'after') {
+  // Polish check: review items 1/3-8/12 and the face emblem in AWAKE / MANIFEST / POSSESSED (Possession Protocol).
+  await shot('00-idle-landing.png');
+  await ev('window.__grwave.player.playIndex(1)');
+  for (let i = 0; i < 100 && (await ev('window.__grwave.engine.position')) < 0.5; i++) await sleep(200);
+  await setup(1, 8); await at(14); await shot('01a-S09-crossing-C01-awake.png');
+  await setup(4, 3); await at(20); await shot('01-S04-polygraph-C04.png');
+  await ev('window.__grwave.player.seekTo(64)'); await sleep(500);
+  await setup(3, 5); await at(72); await shot('02-S06-gate-C03.png');
+  await setup(1, 9); await at(76); await shot('03-S10-shutter-C01.png');
+  await setup(4, 6); await at(81); await shot('04-S07-evp-C04.png');
+  await setup(2, 7); await at(86); await shot('05-S08-spectral-C02.png');
+  await setup(1, 8); await at(91); await shot('06-S09-crossing-C01.png');
+  await setup(2, 9); await at(96); await shot('07-S10-shutter-C02.png');
+  // no seek: the climax (2:05-2:32) is reached by playing through, so the songmap run-in is natural
+  await setup(3, 5); await at(132); await shot('08-S06-gate-C03-possessed.png');
+  await setup(1, 8); await at(137); await shot('09-S09-crossing-C01-possessed.png');
+  await setup(2, 9); await at(142); await shot('10-S10-shutter-C02-possessed.png');
+  await setup(4, 6); await at(146); await shot('11-S07-evp-C04-possessed.png');
+  writeFileSync(path.join(OUT, 'log.json'), JSON.stringify(log, null, 2));
   process.exit(0);
 }
 await shot('00-idle-landing.png');
