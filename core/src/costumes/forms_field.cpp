@@ -147,6 +147,33 @@ void field(DrawList& dl, const Look& k, Rect area, float energy) {
 
 // ---- emblem -------------------------------------------------------------------------------------
 
+namespace {
+
+// Left edge of a mirrored glyph's silhouette at row gy (glyph units): the smallest x where any polyline
+// that touches the mirror axis (x = 16) crosses the row. Those polylines close with their mirror into
+// the outline. 16 = nothing spans the row (outside).
+float silhouette_x(const Glyph& g, float gy) {
+    float best = 16.0f;
+    const int8_t* s = g.strokes;
+    while (s && *s) {
+        const int n = *s++;
+        bool axis = false;
+        for (int i = 0; i < n; ++i) axis = axis || s[2 * i] == 16;
+        if (axis) {
+            for (int i = 0; i + 1 < n; ++i) {
+                const float x0 = s[2 * i], y0 = s[2 * i + 1], x1 = s[2 * i + 2], y1 = s[2 * i + 3];
+                if ((gy < y0 && gy < y1) || (gy > y0 && gy > y1)) continue;
+                const float x = y1 != y0 ? x0 + (x1 - x0) * (gy - y0) / (y1 - y0) : minf(x0, x1);
+                best = minf(best, x);
+            }
+        }
+        s += 2 * n;
+    }
+    return best;
+}
+
+}  // namespace
+
 void emblem(DrawList& dl, const Look& k, Rect box, const float* bands, int count, float eye) {
     if (k.r1 <= 0.01f) return;
     const float side = minf(box.w, box.h) * 0.8f;
@@ -159,20 +186,36 @@ void emblem(DrawList& dl, const Look& k, Rect box, const float* bands, int count
         k.color(dl, k.acc(kAccent), 0.1f * k.r2 * (1.0f - poss));
         glyph::fill(dl, k.a->emblem, xf);
     }
-    dl.set_glow(0.3f + 0.5f * k.r2);
-    k.color(dl, k.acc(kAccent), clamp01((0.42f * k.r1 + 0.55f * k.r2) * (1.0f - 0.55f * poss)));
-    glyph::trace(dl, k.a->emblem, xf, smooth01(k.r1), lw * (1.0f + 0.6f * k.r2));
-    dl.set_glow(0.0f);
 
     if (poss > 0.02f && k.a->emblem.matrix) {   // POSSESSED: dot matrix lit by the spectrum
+        // keep only the cells inside the traced silhouette, so the lit bars never cross the outline
+        const Glyph& g = k.a->emblem;
+        uint32_t rows[kGlyphMatrixRows];
+        const float cell = side / static_cast<float>(kGlyphMatrixCols);
+        const float gu = static_cast<float>(kGlyphGrid) / side;   // glyph units per px
+        for (int r = 0; r < kGlyphMatrixRows; ++r) {
+            rows[r] = g.matrix[r];
+            if (!g.mirror_x) continue;
+            const float gy = (static_cast<float>(r) + 0.5f) * cell * gu;
+            const float edge = silhouette_x(g, gy);
+            for (int c = 0; c < kGlyphMatrixCols; ++c) {
+                const float gx = (static_cast<float>(c) + 0.5f) * cell * gu;
+                const float half = gx < 16.0f ? gx : 32.0f - gx;
+                if (half < edge + 0.6f) rows[r] &= ~(1u << (kGlyphMatrixCols - 1 - c));
+            }
+        }
+        const Glyph masked{g.strokes, rows, g.mirror_x};
         dl.set_glow(0.75f);
-        // a little inside the stroke box, so the lit dots never poke past the traced outline
-        const float ms = side * 0.9f;
-        const Rect mbox{xf.x + 0.5f * (side - ms), xf.y + 0.5f * (side - ms), ms, ms};
-        glyph::matrix(dl, k.a->emblem, mbox, bands, count, 0.5f + 0.7f * poss, 0.8f, k.acc(kAccentHot),
-                      0.95f * poss * k.alpha, k.acc(kAccentField), 0.9f * poss * k.alpha);
+        glyph::matrix(dl, masked, Rect{xf.x, xf.y, side, side}, bands, count, 0.5f + 0.7f * poss, 0.8f,
+                      k.acc(kAccentHot), 0.95f * poss * k.alpha, k.acc(kAccentField), 0.9f * poss * k.alpha);
         dl.set_glow(0.0f);
     }
+
+    // outline: traced on in AWAKE, full in MANIFEST, and brightest in POSSESSED, drawn over the matrix
+    dl.set_glow(0.3f + 0.5f * k.r2 + 0.4f * poss);
+    k.color(dl, k.acc(poss > 0.5f ? kAccentHot : kAccent), clamp01(0.42f * k.r1 + 0.55f * k.r2 + 0.5f * poss));
+    glyph::trace(dl, k.a->emblem, xf, smooth01(k.r1), lw * (1.0f + 0.6f * k.r2 + 0.4f * poss));
+    dl.set_glow(0.0f);
 
     // POSSESSED: the eyes flare. Per eye a hard bright core, then a lens-flare cross (a long horizontal
     // streak and a short vertical one, each tapered in three steps). The two eyes flicker out of step on
