@@ -19,7 +19,7 @@ extern const Glyph kC02Cap;      // 8-point marigold star
 extern const Glyph kC02Corner;   // tin-star bracket
 
 // C-03 TALISMAN (Chinese folk ghost lore)
-extern const Glyph kC03Emblem;   // talisman strip with invented stroke grammar + square seal
+extern const Glyph kC03Emblem;   // jiangshi face held still by a talisman strip (invented marks)
 extern const Glyph kC03Cap;      // square seal stamp
 extern const Glyph kC03Corner;   // seal-corner key fret
 

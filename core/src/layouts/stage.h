@@ -81,7 +81,8 @@ void backdrop(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, Rec
 // Field layer of the stage window (visual-design.md §3, §5): the archetype emblem behind the scene, a faint
 // outline in AWAKE, traced in full in MANIFEST, a spectrum-lit dot matrix in POSSESSED; nothing in DORMANT.
 // Alpha <= 0.22, drawn before the scene so scene data and readouts sit on top. Quieter or absent in the
-// scenes that carry the emblem themselves (S-02 always, S-01 / S-04 from MANIFEST, S-03 / S-05 in POSSESSED).
+// scenes that carry the emblem themselves (S-01 and S-02 always, S-04 from MANIFEST, S-03 / S-05 in
+// POSSESSED). In POSSESSED the emblem's eyes glow (alpha <= 0.6, small, pulsing with low_hit).
 void field_emblem(DrawList& dl, const Geo& g, const Frame& f, const Scene& scene, Rect body, const forms::Look& k);
 
 // Boot, SIGNAL LOST, standby and the scene title card, inside body. replaces_scene is true when the

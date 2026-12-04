@@ -23,13 +23,14 @@ await new Promise((r) => (ws.onopen = r));
 let id = 0; const pending = new Map();
 ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } };
 const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
-const ev = async (expression) => { const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); return r.result?.result?.value ?? r.result?.exceptionDetails?.text; };
+const ev = async (expression) => { const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); return r.result?.result?.value ?? (r.result?.exceptionDetails?.exception?.description || r.result?.exceptionDetails?.text); };
 const key = async (k, code) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, code, text: type === 'keyDown' && k.length === 1 ? k : undefined }); };
 const log = [];
 const STATES = ['DORMANT', 'AWAKE', 'MANIFEST', 'POSSESSED'];
 const shot = async (name) => {
   const info = await ev(`(() => { const g = window.__grwave; const a = g.core.activation(); const s = g.core.stage(); const sh = g.core.showState();
     return { pos: +g.engine.position.toFixed(1), state: a[0] | 0, reveal: +a[1].toFixed(2), arch: s[0] | 0, scene: sh[0] | 0, title: g.player.title }; })()`);
+  if (typeof info !== 'object') throw new Error(`state probe failed: ${info}`);
   info.stateName = STATES[info.state]; info.file = name;
   const r = await send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(path.join(OUT, name), Buffer.from(r.result.data, 'base64'));
@@ -50,6 +51,18 @@ if (process.env.ONLY === 'possessed') {
   await setup(4, 5); await at(84); await shot('14-S06-gate-C04-climax.png');
   await setup(2, 1); await at(90); await shot('15-S02-candle-C02-climax.png');
   writeFileSync(path.join(OUT, 'log-possessed.json'), JSON.stringify(log, null, 2));
+  process.exit(0);
+}
+if (process.env.ONLY === 'telemetry') {
+  // TELEMETRY emblem behind the scope + glowing eyes: play Possession Protocol through to the climax (2:05-2:32).
+  await ev('window.__grwave.player.playIndex(1)');
+  for (let i = 0; i < 100 && (await ev('window.__grwave.engine.position')) < 0.5; i++) await sleep(200);
+  await setup(3, 0); await at(115); await shot('20-S01-telemetry-C03-manifest.png');
+  await at(131); await shot('21-S01-telemetry-C03-possessed.png');
+  await setup(1, 0); await at(136); await shot('22-S01-telemetry-C01-possessed.png');
+  await setup(4, 0); await at(141); await shot('23-S01-telemetry-C04-possessed.png');
+  await setup(2, 0); await at(146); await shot('24-S01-telemetry-C02-possessed.png');
+  writeFileSync(path.join(OUT, 'log-telemetry.json'), JSON.stringify(log, null, 2));
   process.exit(0);
 }
 if (process.env.ONLY === 'after') {

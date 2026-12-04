@@ -254,8 +254,8 @@ void field_emblem(DrawList& dl, const Geo& g, const Frame& f, const Scene& scene
     if (!g.valid || k.r1 <= 0.01f || !k.a) return;
     // per-scene presence: where the scene draws the emblem itself, the field one steps aside
     float gain = 1.0f;
-    if (&scene == &kSceneCandleCircle) return;                                            // emblem is its centre
-    if (&scene == &kSceneTelemetry || &scene == &kScenePolygraph) gain = 1.0f - k.r2;    // own MANIFEST watermark
+    if (&scene == &kSceneCandleCircle || &scene == &kSceneTelemetry) return;              // the scene draws its own
+    if (&scene == &kScenePolygraph) gain = 1.0f - k.r2;                                   // own MANIFEST watermark
     else if (&scene == &kSceneProcession || &scene == &kSceneEmfSweep) gain = 0.7f * (1.0f - k.surge);
     else if (&scene == &kSceneEvpRecorder) gain = 0.8f;                                   // spool labels in POSSESSED
     else if (&scene == &kSceneSpectralRecord) gain = 0.5f;                                // dense print: quieter
@@ -268,8 +268,11 @@ void field_emblem(DrawList& dl, const Geo& g, const Frame& f, const Scene& scene
     if (!(side > 24.0f)) return;
     forms::Look fl = k;
     fl.alpha = k.alpha * a;
+    // POSSESSED: the eyes glow above the field cap (small, never behind text), pulsing with the low hit
+    const float hit = f.feat ? unit(f.feat->low_hit) : 0.0f;
+    const float eye = gain * 0.6f * k.alpha * smooth01(k.surge) * (0.55f + 0.45f * hit);
     dl.clip_rect(b.x, b.y, b.w, b.h);
-    forms::emblem(dl, fl, Rect{b.cx() - 0.5f * side, b.cy() - 0.5f * side, side, side}, f.bands, kBandCount);
+    forms::emblem(dl, fl, Rect{b.cx() - 0.5f * side, b.cy() - 0.5f * side, side, side}, f.bands, kBandCount, eye);
     dl.set_glow(0.0f);
     dl.clip_reset();
 }

@@ -152,7 +152,7 @@ Each archetype fills the same **mount points** of the chassis. Shared terms:
 
 | Mount point | C-01 WITCHING HOUR | C-02 CALAVERA | C-03 TALISMAN | C-04 HYAKKI |
 |-------------|--------------------|---------------|---------------|-------------|
-| emblem | faceted geometric skull | symmetric calavera, flower eye sockets | talisman seal: paper strip + square stamp | symmetric hannya / kitsune mask |
+| emblem | faceted geometric skull | symmetric calavera, flower eye sockets | jiangshi face: official's cap, talisman strip hung over the face (invented marks) | symmetric hannya / kitsune mask |
 | bar form | rib stack (curved rib per segment) | marigold petal stack | hanging talisman strips | rising hitodama wisps |
 | cap glyph | cracked faceted pumpkin | 8-point marigold star | square seal stamp | will-o'-wisp flame |
 | dial (L/R) | alchemy ring with an eye that dilates with level | eye socket with a petal iris | luopan compass, needle = level | kitsune eye, slit pupil = level |
@@ -178,7 +178,9 @@ Each archetype fills the same **mount points** of the chassis. Shared terms:
 
 Layer order, bottom to top:
 
-1. **Field** — decorative patterns; alpha capped (≤ 0.22), never behind text.
+1. **Field** — decorative patterns; alpha capped (≤ 0.22), never behind text. One exception
+   (owner decision 2026-12-04): in `POSSESSED` the emblem's eyes glow up to 0.6, small, pulsing
+   with the low hit, never behind text.
 2. **Data** — spectrum, meters, scope; always full contrast in every state.
 3. **Mount-point forms** — archetype shapes on bars, caps, dials, rails, corners.
 4. **HUD** — archetype code, tradition, state, mode, title, time. Never covered or recolored

@@ -59,8 +59,9 @@ void rail(DrawList& dl, const Look& k, Rect r, const float* bands, int count, bo
 void corner(DrawList& dl, const Look& k, Rect box, int corner, float size);
 // Background pattern, clipped to area by the caller (it never draws outside area + ~0).
 void field(DrawList& dl, const Look& k, Rect area, float energy);
-// Central sigil: outline trace -> full stroke -> dot matrix lit by the spectrum.
-void emblem(DrawList& dl, const Look& k, Rect box, const float* bands, int count);
+// Central sigil: outline trace -> full stroke -> dot matrix lit by the spectrum. eye (absolute alpha
+// 0..1, not scaled by k.alpha) lights the archetype's eyes; callers drive it in POSSESSED only.
+void emblem(DrawList& dl, const Look& k, Rect box, const float* bands, int count, float eye = 0.0f);
 // Both scope traces (CH1 upper half, CH2 lower half) in plot, with the archetype style.
 void scope(DrawList& dl, const Look& k, Rect plot, const ScopeTraces& tr);
 

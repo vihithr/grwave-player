@@ -98,7 +98,7 @@ export const ARCHETYPES = Object.freeze([
     id: 2,
     code: 'C-03',
     name: 'TALISMAN',
-    note: 'Chinese folk ghost lore: talisman-style paper seals in an invented stroke grammar.',
+    note: 'Chinese folk ghost lore: a jiangshi held still by a talisman strip in an invented stroke grammar.',
   }),
   Object.freeze({
     id: 3,

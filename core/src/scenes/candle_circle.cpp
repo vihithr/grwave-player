@@ -600,7 +600,9 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         dl.line(ecx, ecy + 0.4f * R, ecx, ecy + 1.6f * R, k.hair);
     }
     const float es = g.px(kEmblemSide);
-    forms::emblem(dl, k, Rect{ecx - 0.5f * es, ecy - 0.5f * es, es, es}, f.bands, kN);
+    const float eye_hit = f.feat ? unit(f.feat->low_hit) : 0.0f;
+    const float eye = 0.9f * k.alpha * smooth01(k.surge) * (0.55f + 0.45f * eye_hit);   // POSSESSED: eyes glow
+    forms::emblem(dl, k, Rect{ecx - 0.5f * es, ecy - 0.5f * es, es, es}, f.bands, kN, eye);
     dl.set_glow(0.0f);
 
     draw_smoke(dl, k, g, m, body);

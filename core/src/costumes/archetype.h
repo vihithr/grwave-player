@@ -66,6 +66,11 @@ struct Archetype {
     float sway;              // 0..1 rail / strip sway amount
     float jitter;            // 0..1 stroke jitter at high activation
     float burst_spread;      // 0..1 how far burst particles travel in POSSESSED
+
+    // Emblem eyes that light up in POSSESSED, in 32-grid units: left eye centre x, y, half-width,
+    // half-height, tilt (inner tip drops by tilt, outer tip rises by it). The right eye mirrors about
+    // x = 16. half-width 0 = no eyes.
+    float eye[5];
 };
 
 // Index 0..kArchetypeCount-1; out-of-range ids clamp to 0.

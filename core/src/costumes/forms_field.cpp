@@ -147,7 +147,7 @@ void field(DrawList& dl, const Look& k, Rect area, float energy) {
 
 // ---- emblem -------------------------------------------------------------------------------------
 
-void emblem(DrawList& dl, const Look& k, Rect box, const float* bands, int count) {
+void emblem(DrawList& dl, const Look& k, Rect box, const float* bands, int count, float eye) {
     if (k.r1 <= 0.01f) return;
     const float side = minf(box.w, box.h) * 0.8f;
     if (!(side > 12.0f)) return;
@@ -169,6 +169,30 @@ void emblem(DrawList& dl, const Look& k, Rect box, const float* bands, int count
         const Rect mbox{xf.x, xf.y, side, side};
         glyph::matrix(dl, k.a->emblem, mbox, bands, count, 0.5f + 0.7f * poss, 0.8f, k.acc(kAccentHot),
                       0.95f * poss * k.alpha, k.acc(kAccentField), 0.9f * poss * k.alpha);
+        dl.set_glow(0.0f);
+    }
+
+    // POSSESSED: the eyes light up. Small hard-edged almonds (6 points) at the archetype's eye spots: a
+    // wide dim halo, then a bright glowing core. Alpha is absolute (the caller's eye level).
+    const float* e = k.a->eye;
+    if (eye > 0.005f && e[2] > 0.0f) {
+        for (int side_i = 0; side_i < 2; ++side_i) {
+            for (int layer = 0; layer < 2; ++layer) {
+                const float sc = layer == 0 ? 1.7f : 1.0f;
+                const float w = e[2] * sc, h = e[3] * sc, t = e[4];
+                const float gx[6] = {-w, -0.45f * w, 0.45f * w, w, 0.45f * w, -0.45f * w};
+                const float gy[6] = {-t, -0.45f * t - h, 0.45f * t - h, t, 0.45f * t + h, -0.45f * t + h};
+                float xy[12];
+                for (int i = 0; i < 6; ++i) {
+                    float px = e[0] + gx[i];
+                    if (side_i) px = 32.0f - px;
+                    xf.apply(px, e[1] + gy[i], &xy[2 * i], &xy[2 * i + 1]);
+                }
+                dl.set_glow(layer == 0 ? 0.0f : 1.0f);
+                dl.set_color(k.acc(layer == 0 ? kAccentGlow : kAccentHot), (layer == 0 ? 0.35f : 1.0f) * clamp01(eye));
+                dl.polygon(6, xy);
+            }
+        }
         dl.set_glow(0.0f);
     }
 }

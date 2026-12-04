@@ -37,7 +37,7 @@ code, with its own emblem, wing form, rails, corners and palette:
 |------|-----------|---------|
 | `C-01` | **WITCHING HOUR** | Western Halloween: occult symbols and ghost-hunting EMF telemetry. |
 | `C-02` | **CALAVERA** | Día de los Muertos: a Mexican festival honouring the dead with marigolds and calaveras. |
-| `C-03` | **TALISMAN** | Chinese folk ghost lore: talisman-style paper seals in an invented stroke grammar. |
+| `C-03` | **TALISMAN** | Chinese folk ghost lore: a jiangshi held still by a talisman strip in an invented stroke grammar. |
 | `C-04` | **HYAKKI** | Japanese yokai night parade: masks, torii and hitodama folklore imagery. |
 
 Pick one with keys `1` to `4`, or switch on **Contest mode** (`C`): the archetypes take turns on the

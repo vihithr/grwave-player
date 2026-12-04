@@ -3,8 +3,8 @@
 // keeps only instruments the face does not have: an X/Y phase square, the two-channel scope, a PUNCH (crest)
 // gauge and a PHASE correlation meter with its last 4 s.
 // The X/Y square is absorbed from the author's prior CROSS layout (45-degree Lissajous: mono = a vertical
-// line, wide stereo = an open figure, auto gain xy_gain 120 ms up / 1.6 s down); here it wears the
-// archetype emblem as a watermark and its corner brackets kick outward on the low hit.
+// line, wide stereo = an open figure, auto gain xy_gain 120 ms up / 1.6 s down); its corner brackets kick
+// outward on the low hit. The archetype emblem sits large behind the scope traces (field layer).
 // Feature -> visual: scope -> traces (amplitude = sample); L/R scope samples -> X/Y figure (x = (L-R) *
 // 0.92, y = (L+R) * 0.72, times xy_gain, labelled); crest -> PUNCH needle angle (compressed left, dynamic
 // right) with a 1.6 s peak-hold tick; corr -> PHASE needle position (-1..+1) and a 4 s strip of past
@@ -180,14 +180,6 @@ void xy_square(const Ctx& x, const forms::Look& k, Rect sq, const ScopeTraces* t
     dl.line(cx, cy, cx - ax * an * half, cy - ay * an * half, hair);
     x.text(cx + ax * an * half * 0.88f, cy - ay * an * half * 0.88f - 9.0f * x.px, kSlotHudDim, 1.0f, "L", kAlignCenter);
     x.text(cx - ax * an * half * 0.88f, cy - ay * an * half * 0.88f - 9.0f * x.px, kSlotHudDim, 1.0f, "R", kAlignCenter);
-
-    // MANIFEST: the archetype emblem as a faint watermark behind the figure (field layer)
-    if (k.r2 > 0.01f && k.a->emblem.matrix) {
-        const float gs = sq.w * 0.72f;
-        const float wa = minf(0.22f, 0.10f * k.r2 + 0.12f * k.surge) * k.alpha;
-        glyph::matrix(dl, k.a->emblem, Rect{cx - 0.5f * gs, cy - 0.5f * gs, gs, gs}, x.f.bands, kBandCount,
-                      k.surge, 0.7f, k.acc(kAccentField), wa, k.acc(kAccentField), 0.4f * wa);
-    }
 
     // the figure: newest trace bright, older traces fading (phosphor), clipped to the square
     if (tr && tr->valid > 0) {
@@ -390,6 +382,15 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         if (k.r1 > 0.01f) {
             x.clip(pl);
             forms::field(dl, k, pl, f.energy);
+            // field layer: the archetype emblem behind the two scope traces, from AWAKE outline to the
+            // POSSESSED spectrum-lit dot matrix (alpha <= 0.22), eyes glowing on the low hit
+            const float ea = 0.13f * k.r1 + 0.04f * k.r2 + 0.05f * k.surge;
+            const float es = pl.h * 1.05f;
+            forms::Look fl = k;
+            fl.alpha = k.alpha * ea * enter;
+            const float eye = 0.6f * k.alpha * enter * smooth01(k.surge) * (0.55f + 0.45f * mu.hit);
+            forms::emblem(dl, fl, Rect{pl.cx() - 0.5f * es, pl.cy() - 0.5f * es, es, es}, f.bands, kBandCount, eye);
+            dl.set_glow(0.0f);
             x.unclip();
         }
         scope_graticule(x, pl, mu.hold);
