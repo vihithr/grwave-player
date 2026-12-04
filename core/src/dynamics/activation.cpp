@@ -218,8 +218,13 @@ void Activation::update_plan(const SongMap& m, const SongMapParams& sm, float dt
     out_.map_conf = m.locked ? 1.0f : 0.5f;
     out_.bpm_map = std::isfinite(m.bpm) && m.bpm > 0.0f ? m.bpm : 0.0f;
     int ci = 0;
-    for (int i = 0; i < m.n_sections; ++i)
-        if (m.sections[i].label == kSecClimax && m.sections[i].bar0 <= bar) ++ci;
+    if (m.n_regions > 0) {   // the planned POSSESSED regions, so the counter matches the state
+        for (int i = 0; i < m.n_regions; ++i)
+            if (m.regions[i].bar0 <= bar) ++ci;
+    } else {
+        for (int i = 0; i < m.n_sections; ++i)
+            if (m.sections[i].label == kSecClimax && m.sections[i].bar0 <= bar) ++ci;
+    }
     out_.climax_index = ci;
     out_.climax_count = m.climax_count;
     out_.hold_bars_left = -1;

@@ -265,6 +265,7 @@ struct LabelOut {
     double thr = 0.35;      // climax threshold on the section score
     int n_soft = 0;
     int soft[4] = {};       // start bars of the sections whose climax is held for the minimum only
+    double mu_s = 0.0, sd_s = 0.0;   // audible-duration-weighted section statistics (plan_states reuses them)
 };
 
 void label_sections(SongMapWork& w, Secs& s, LabelOut& out) {
@@ -298,6 +299,8 @@ void label_sections(SongMapWork& w, Secs& s, LabelOut& out) {
     const double sd_s = std::sqrt(wvar / std::max(wsum, 1e-9));
     const double thr = std::max(static_cast<double>(p.climax_z), mu_s + p.climax_sd * sd_s);
     out.thr = thr;
+    out.mu_s = mu_s;
+    out.sd_s = sd_s;
     out.n_soft = 0;
     const double m = p.margin;   // every rule fires only with a margin over its threshold (a borderline decision is
                                  // a coin flip between two masters of the same song)
@@ -469,7 +472,7 @@ void label_sections(SongMapWork& w, Secs& s, LabelOut& out) {
 // PART3-MARKER
 // ---- plan ----------------------------------------------------------------------------------------------------
 // Planned state per bar (into map.bar_state / bar_anticip), the POSSESSED regions (into map.regions) and the share.
-void plan_states(SongMapWork& w, const Secs& s, const LabelOut& lo, SongMap& map) {
+void plan_states(SongMapWork& w, Secs& s, const LabelOut& lo, SongMap& map) {
     const SongMapParams& p = w.p;
     const BarStore& B = w.bars;
     const float* Is = B.Is;
@@ -480,11 +483,7 @@ void plan_states(SongMapWork& w, const Secs& s, const LabelOut& lo, SongMap& map
         st[i] = kAwake;
         map.bar_anticip[i] = 0.0f;
     }
-    double sm = 0.0, ss = 0.0;
-    for (int k = 0; k < s.n; ++k) sm += s.S[k];
-    sm /= s.n;
-    for (int k = 0; k < s.n; ++k) ss += (s.S[k] - sm) * (s.S[k] - sm);
-    ss = std::sqrt(ss / s.n);
+    const double sm = lo.mu_s, ss = lo.sd_s;   // the same statistic the labels used
     for (int k = 0; k < s.n; ++k) {
         const int a = s.a[k], b = s.b[k];
         const double sc = s.S[k];
@@ -501,15 +500,27 @@ void plan_states(SongMapWork& w, const Secs& s, const LabelOut& lo, SongMap& map
             for (int i = a; i < b; ++i) st[i] = kDormant;
         }
     }
-    // POSSESSED regions: climax sections, merged across short gaps, held for at least the minimum
+    // POSSESSED regions: climax sections, each held for at least the minimum, then sorted and merged across short gaps
     const double* edges = B.edges;
     auto bar_s = [edges](int i) { return edges[i + 1] - edges[i]; };
-    auto need_bars = [&](int a) {   // minimum hold in bars (>= hold_min_bars and >= hold_min_s seconds)
-        int need = p.hold_min_bars;
+    double aud = 0.0;
+    int n_aud = 0;
+    for (int i = 0; i < nb; ++i)
+        if (!B.silent[i]) { aud += bar_s(i); ++n_aud; }
+    // a short track cannot hold 6 s / 8 bars of POSSESSED under the ceiling: scale the minimum hold to what one region may take
+    const double max_single_s = std::max(3.0, p.ceiling * 0.85 * aud);
+    const double hold_s = std::min(static_cast<double>(p.hold_min_s), max_single_s);
+    int hold_bars = p.hold_min_bars;
+    if (aud < 45.0) {
+        const double avg_bar_s = n_aud > 0 ? aud / n_aud : 2.0;
+        hold_bars = std::min(p.hold_min_bars, std::max(2, static_cast<int>(std::floor(max_single_s / avg_bar_s))));
+    }
+    auto need_bars = [&](int a) {   // minimum hold in bars (>= hold_bars and >= hold_s seconds)
+        int need = hold_bars;
         for (;;) {
             double sum = 0.0;
             for (int i = a; i < std::min(nb, a + need); ++i) sum += bar_s(i);
-            if (!(a + need < nb && sum < p.hold_min_s)) break;
+            if (!(a + need < nb && sum < hold_s)) break;
             ++need;
         }
         return need;
@@ -535,19 +546,25 @@ void plan_states(SongMapWork& w, const Secs& s, const LabelOut& lo, SongMap& map
         bool soft = false;
         for (int j = 0; j < lo.n_soft; ++j) soft = soft || lo.soft[j] == sec_start;
         if (soft) b0 = a0;   // soft climax: the minimum hold only (applied below)
-        if (nr > 0 && a0 - rb[nr - 1] <= p.merge_gap_bars) {
-            rb[nr - 1] = b0;
-            rs[nr - 1] = std::max(rs[nr - 1], sc);
-        } else if (nr < kWorkSecs) {
-            ra[nr] = a0; rb[nr] = b0; rs[nr] = sc;
-            ++nr;
-        }
+        b0 = std::min(nb, std::max(b0, a0 + need_bars(a0)));   // the minimum hold, before any merge
+        // a0 grows with k (each section starts after the previous one ends), so the list is already sorted by start
+        ra[nr] = a0; rb[nr] = b0; rs[nr] = sc;
+        ++nr;
     }
-    for (int r = 0; r < nr; ++r) rb[r] = std::min(nb, std::max(rb[r], ra[r] + need_bars(ra[r])));
+    {   // merge overlapping and near regions: afterwards every gap is > merge_gap_bars, so nothing is counted twice
+        int m = 0;
+        for (int r = 0; r < nr; ++r) {
+            if (m > 0 && ra[r] <= rb[m - 1] + p.merge_gap_bars) {
+                rb[m - 1] = std::max(rb[m - 1], rb[r]);
+                rs[m - 1] = std::max(rs[m - 1], rs[r]);
+            } else {
+                ra[m] = ra[r]; rb[m] = rb[r]; rs[m] = rs[r];
+                ++m;
+            }
+        }
+        nr = m;
+    }
     // safety ceiling on the audible duration
-    double aud = 0.0;
-    for (int i = 0; i < nb; ++i)
-        if (!B.silent[i]) aud += bar_s(i);
     const double cap = p.ceiling * aud;
     auto total = [&]() {
         double t = 0.0;
@@ -572,25 +589,36 @@ void plan_states(SongMapWork& w, const Secs& s, const LabelOut& lo, SongMap& map
             }
             rb[r] = keep;
         }
-        while (total() > cap && nr > 0) {
+        while (total() > cap && nr > 1) {
             int weakest = 0;
             for (int r = 1; r < nr; ++r)
                 if (rs[r] < rs[weakest]) weakest = r;
             for (int r = weakest; r + 1 < nr; ++r) { ra[r] = ra[r + 1]; rb[r] = rb[r + 1]; rs[r] = rs[r + 1]; }
             --nr;
         }
+        // the last region is trimmed to the cap, never deleted (at least 2 bars and 3 s stay)
+        if (nr == 1) {
+            double len = total();
+            while (len > cap && rb[0] - ra[0] > 2 && len - bar_s(rb[0] - 1) >= 3.0) {
+                --rb[0];
+                len -= bar_s(rb[0]);
+            }
+        }
+    }
+    // a CLIMAX section with no region left is a LIFT, so sections, regions and the climax counter agree
+    for (int k = 0; k < s.n; ++k) {
+        if (s.lab[k] != kSecClimax) continue;
+        bool hit = false;
+        for (int r = 0; r < nr; ++r) hit = hit || (ra[r] < s.b[k] && rb[r] > s.a[k]);
+        if (!hit) s.lab[k] = kSecLift;
     }
     map.n_regions = 0;
-    int prev_end = 0;
     for (int r = 0; r < nr; ++r) {
         for (int i = ra[r]; i < rb[r]; ++i) st[i] = kPossessed;
-        // regions of the map never overlap (a minimum hold can run into the next region): clip to the previous end
-        const int a = std::max(ra[r], prev_end);
-        if (a < rb[r] && map.n_regions < kSongMapMaxRegions) {   // shortcut: more than 32 regions cannot pass the ceiling
-            map.regions[map.n_regions].bar0 = a;
+        if (map.n_regions < kSongMapMaxRegions) {   // shortcut: more than 32 regions cannot pass the ceiling
+            map.regions[map.n_regions].bar0 = ra[r];
             map.regions[map.n_regions].bar1 = rb[r];
             ++map.n_regions;
-            prev_end = rb[r];
         }
     }
     double poss = 0.0;
@@ -640,7 +668,7 @@ bool finalize_sections(SongMapWork& w, SongMap& map) {
     // sections into the map (a track past kSongMapMaxSections lets the last one grow)
     const int ns = std::min(s.n, kSongMapMaxSections);
     map.n_sections = ns;
-    map.climax_count = 0;
+    map.climax_count = map.n_regions;   // one count for the UI: the POSSESSED regions (every CLIMAX section has one)
     for (int k = 0; k < ns; ++k) {
         const int b = k == ns - 1 ? s.b[s.n - 1] : s.b[k];
         SongMapSection& o = map.sections[k];
@@ -650,7 +678,6 @@ bool finalize_sections(SongMapWork& w, SongMap& map) {
         o.t1 = static_cast<float>(B.edges[b]);
         o.label = s.lab[k];
         o.score = static_cast<float>(s.S[k]);
-        if (o.label == kSecClimax) ++map.climax_count;
     }
     map.phrase = map.locked ? 4.0f : 0.0f;
     map.valid = true;

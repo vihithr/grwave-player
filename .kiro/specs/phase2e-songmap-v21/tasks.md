@@ -15,7 +15,7 @@ Rules for every task:
 
 | # | Task | Spec part | Status |
 |---|------|-----------|--------|
-| T1 | `plan_states`: extend before merge, no overlap or double count, short-track cap keeps the climax, sections/regions/climax counter in sync, one statistic for MANIFEST | A.1 (B1-B4) | todo |
+| T1 | `plan_states`: extend before merge, no overlap or double count, short-track cap keeps the climax, sections/regions/climax counter in sync, one statistic for MANIFEST | A.1 (B1-B4) | done |
 | T2 | Runtime: seek threshold tolerant of main-thread stalls; low sample-rate high band; ±50 ms accent window; remove dead features | A.2 (B5, B6) | todo |
 | T3 | Boundary-preserving smoothing so the drop's first bar is not diluted | B.3 (A2) | todo |
 | T4 | Runtime transition feel: review how `reveal` ramps into and out of POSSESSED; enter on the drop downbeat, leave on a phrase end with a release curve | owner goal | todo |

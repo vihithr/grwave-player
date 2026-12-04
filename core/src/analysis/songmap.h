@@ -52,7 +52,7 @@ struct SongMap {
     SongMapSection sections[kSongMapMaxSections];
     int n_regions = 0;
     SongMapRegion regions[kSongMapMaxRegions];
-    int climax_count = 0;         // sections labelled CLIMAX
+    int climax_count = 0;         // POSSESSED regions (== n_regions once built; every CLIMAX section overlaps one)
     float phrase = 0.0f;          // bars per phrase of the grid (4 typical), 0 unknown
     float share = 0.0f;           // POSSESSED share of the audible time, 0..1
 
@@ -76,9 +76,15 @@ struct SongMap {
         }
         return lo;
     }
-    // Bars from `bar` to the start of the next CLIMAX section strictly after it (0 = the bar is its first),
-    // or -1 when none follows.
+    // Bars from `bar` to the start of the next POSSESSED region (the planned entry, so the countdown ends where the
+    // state changes; 0 = the bar is its first), or -1 when none follows. A map without regions (hand-built) falls
+    // back to the CLIMAX sections.
     int next_climax_bar(int bar) const {
+        if (n_regions > 0) {
+            for (int i = 0; i < n_regions; ++i)
+                if (regions[i].bar0 >= bar) return regions[i].bar0 - bar;
+            return -1;
+        }
         for (int i = 0; i < n_sections; ++i)
             if (sections[i].label == kSecClimax && sections[i].bar0 >= bar) return sections[i].bar0 - bar;
         return -1;
