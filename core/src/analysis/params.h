@@ -219,8 +219,14 @@ struct SongMapParams {
 
     // Runtime (design 14)
     float rise_beats = 1.0f;         // plan state rise time, in beats
-    float fall_beats = 2.0f;
-    float surge_fall_bars = 2.0f;
+    float fall_beats = 4.0f;         // plan state fall time, in beats: twice the rise, so the costume comes off slower
+    float surge_fall_bars = 2.0f;    // ease-out release of the surge after a POSSESSED region
+    float surge_fall_quiet_bars = 1.0f;   // ... when the region is followed by a quiet bar (BREAK / OUTRO / intensity drop)
+    float surge_release_pow = 1.5f;       // release curve (1 - x)^pow: fast first, slow tail
+    float quiet_drop = 1.0f;              // bar_i drop from the last region bar that counts as quiet
+    float surge_pre_max = 0.25f;          // build-up before a planned POSSESSED entry: surge follows anticip up to this
+    float surge_pre_bars = 2.0f;          // ... during this many bars before the entry
+    float surge_pre_tau_beats = 1.0f;
     float plan_mix = 0.6f;           // weight of the plan state against the live drive
     float reveal_lead_beats = 0.5f;  // the reveal starts this long before the planned bar edge
 };

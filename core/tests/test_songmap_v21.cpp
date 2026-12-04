@@ -258,3 +258,128 @@ GW_TEST(songmap_drop_bar0_not_diluted) {
     GW_CHECK_MSG(std::fabs(B.Is[drop] - B.I[drop]) < 0.15f, "I %.3f Is %.3f at the drop bar %d", B.I[drop], B.Is[drop], drop);
     if (m.n_regions >= 1) GW_CHECK_MSG(m.regions[0].bar0 == drop, "region starts at bar %d, the drop is bar %d", m.regions[0].bar0, drop);
 }
+
+// ---- T4: runtime easing around a POSSESSED region ------------------------------------------------------------------
+
+namespace {
+
+// 16 bars of 2 s (120 BPM). Bars 8-11 POSSESSED, anticipation on bars 6-7. With `brk`, the bars after the region
+// (12-15) are a BREAK section.
+SongMap drop_map(bool brk) {
+    SongMap m = stall_map();
+    m.bar_anticip[6] = m.bar_anticip[7] = 0.8f;
+    if (brk) {
+        m.n_sections = 2;
+        m.sections[0].bar1 = 12;
+        m.sections[0].t1 = 24.0f;
+        m.sections[1].bar0 = 12;
+        m.sections[1].bar1 = 16;
+        m.sections[1].t0 = 24.0f;
+        m.sections[1].t1 = 32.0f;
+        m.sections[1].label = kSecBreak;
+    }
+    return m;
+}
+
+struct DropRig {
+    Activation a;
+    ActivationParams p;
+    SongMapParams sm;
+    bool reduced = false;
+    float pos = 0.0f;
+    float prev = 0.0f;
+    float max_step = 0.0f, max_flash = 0.0f, max_surge = 0.0f;
+
+    void step(float dt) {
+        float bands[kBandCount];
+        for (float& v : bands) v = 0.6f;
+        const float lv[4] = {0.6f, 0.6f, 0.6f, 0.6f};
+        a.step(bands, lv, dt, true, reduced, p, 0.5f, pos, 32.0f, &sm);
+        pos += dt;
+    }
+    // Runs to time t; records the largest per-frame surge step and flash seen from `from` on.
+    void run(float t, float from = 0.0f) {
+        const float dt = 1.0f / 60.0f;
+        while (pos < t) {
+            step(dt);
+            const float s = a.out().surge;
+            if (pos >= from) {
+                max_step = std::max(max_step, std::fabs(s - prev));
+                max_flash = std::max(max_flash, a.out().flash);
+                max_surge = std::max(max_surge, s);
+            }
+            prev = s;
+        }
+    }
+};
+
+}  // namespace
+
+GW_TEST(activation_prerise_before_drop) {
+    const SongMap m = drop_map(false);
+    DropRig r;
+    r.a.set_songmap(&m);
+    r.run(11.5f);   // more than 2 bars before the entry at 16 s
+    GW_CHECK_MSG(r.a.out().surge == 0.0f, "surge %f before the build-up window", r.a.out().surge);
+    r.run(14.0f, 11.5f);   // one bar before the entry
+    GW_CHECK_MSG(r.a.out().surge > 0.1f && r.a.out().surge <= 0.2501f, "surge %f one bar before the drop", r.a.out().surge);
+    r.run(15.98f, 14.0f);
+    GW_CHECK_MSG(r.max_surge <= 0.2501f, "build-up reached %f", r.max_surge);
+    GW_CHECK_MSG(r.max_flash == 0.0f, "flash %f before the downbeat", r.max_flash);
+    GW_CHECK_MSG(r.max_step <= 0.05f, "build-up step %f", r.max_step);
+    r.run(16.1f, 15.98f);
+    GW_CHECK_MSG(r.max_flash > 0.5f, "no flash on the downbeat");
+    r.run(18.0f, 16.1f);
+    GW_CHECK_MSG(r.a.out().surge > 0.99f, "surge %f after the rise", r.a.out().surge);
+    GW_CHECK_MSG(r.max_step <= 0.0501f, "rise step %f", r.max_step);
+
+    DropRig rm;   // reduced motion: no build-up, no flash, no surge
+    rm.reduced = true;
+    rm.a.set_songmap(&m);
+    rm.run(20.0f);
+    GW_CHECK(rm.max_surge == 0.0f && rm.max_flash == 0.0f);
+}
+
+GW_TEST(activation_release_is_eased) {
+    const SongMap m = drop_map(false);
+    DropRig r;
+    r.a.set_songmap(&m);
+    r.run(23.9f, 18.0f);
+    GW_CHECK(r.a.out().surge > 0.99f);
+    r.max_step = 0.0f;
+    r.run(25.0f, 23.9f);
+    GW_CHECK_MSG(r.a.out().reveal_manifest > 0.45f, "reveal fell too fast: %f", r.a.out().reveal_manifest);   // fall tau 2 s (old 1 s: 0.29)
+    r.run(26.0f, 25.0f);   // one bar after the region ended
+    GW_CHECK_MSG(r.a.out().surge > 0.3f, "surge %f one bar after the region", r.a.out().surge);
+    r.run(29.0f, 26.0f);   // 2.5 bars
+    GW_CHECK_MSG(r.a.out().surge < 0.05f, "surge %f after 2.5 bars", r.a.out().surge);
+    GW_CHECK_MSG(r.max_step <= 0.05f, "release step %f", r.max_step);
+}
+
+GW_TEST(activation_release_quick_into_break) {
+    const SongMap m = drop_map(true);
+    DropRig r;
+    r.a.set_songmap(&m);
+    r.run(23.9f, 18.0f);
+    r.max_step = 0.0f;
+    r.run(24.0f + 1.2f * 2.0f, 23.9f);
+    GW_CHECK_MSG(r.a.out().surge < 0.1f, "surge %f 1.2 bars into the break", r.a.out().surge);
+    r.run(30.0f, 26.4f);
+    GW_CHECK_MSG(r.max_step <= 0.05f, "release step %f", r.max_step);
+}
+
+GW_TEST(activation_seek_and_reset_still_snap) {
+    const SongMap m = drop_map(false);
+    DropRig r;
+    r.a.set_songmap(&m);
+    r.run(20.0f);
+    GW_CHECK(r.a.out().surge > 0.99f);
+    r.pos = 28.3f;   // seek out of the region
+    r.run(28.6f);
+    GW_CHECK_MSG(r.a.out().surge < 0.05f, "surge %f 0.3 s after a seek", r.a.out().surge);
+    DropRig s;
+    s.a.set_songmap(&m);
+    s.run(20.0f);
+    s.a.reset();
+    GW_CHECK(s.a.out().surge == 0.0f && s.a.out().reveal_awake == 0.0f && s.a.out().reveal_manifest == 0.0f);
+}

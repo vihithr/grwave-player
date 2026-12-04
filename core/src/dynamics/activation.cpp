@@ -57,6 +57,8 @@ void Activation::reset() {
     pm_bar_ = -1;
     pm_state_ = kDormant;
     surge_lin_ = snap_t_ = plan_lvl_ = anticip_s_ = 0.0f;
+    surge_base_ = surge_pre_ = rel_s0_ = rel_x_ = rel_t_ = 0.0f;
+    rising_ = releasing_ = false;
 }
 
 void Activation::step(const float* bands, const float* levels, float dt, bool playing, bool reduced_motion,
@@ -118,7 +120,9 @@ void Activation::update_plan(const SongMap& m, const SongMapParams& sm, float dt
     if (takeover) {
         pm_bar_ = bar;
         pm_state_ = burst_ ? kPossessed : base_;   // the old machine keeps its state until the next bar edge
-        surge_lin_ = out_.surge;
+        surge_base_ = out_.surge;   // carried over; the rise or release below starts from it
+        surge_pre_ = 0.0f;
+        rising_ = releasing_ = false;
     } else if (seek) {
         pm_bar_ = bar;
         pm_state_ = plan_state;
@@ -144,15 +148,47 @@ void Activation::update_plan(const SongMap& m, const SongMapParams& sm, float dt
         reveal_[k] += (want - reveal_[k]) * follow_alpha(dt, want > reveal_[k] ? rise_tau : fall_tau);
     }
 
-    // Surge: rises over rise_beats, falls over surge_fall_bars (1 bar when the plan leaves POSSESSED for MANIFEST).
+    // Surge: rises over rise_beats on the entry downbeat; before a planned entry it pre-rises with the anticipation
+    // (no flash); after the region it is released with an ease-out curve over surge_fall_bars (surge_fall_quiet_bars
+    // when the bar after the region is quiet). The output is max(base, pre).
     const bool poss = playing && !reduced_motion && pm_state_ == kPossessed;
+    float pre_target = 0.0f;
+    if (playing && !reduced_motion && pm_state_ != kPossessed) {
+        for (int k = 1; k <= 8 && bar + k < m.n_bars; ++k) {
+            if (m.bar_state[bar + k] < kPossessed) continue;
+            if (m.bar_t[bar + k] - position_s <= sm.surge_pre_bars * barlen) pre_target = minf(sm.surge_pre_max, anticip_s_);
+            break;
+        }
+    }
     if (reduced_motion) {
-        surge_lin_ = 0.0f;
-    } else if (poss) {
-        surge_lin_ = minf(1.0f, surge_lin_ + dt / (snap ? 0.15f : maxf(sm.rise_beats * beat, 1e-3f)));
+        surge_lin_ = surge_base_ = surge_pre_ = 0.0f;
+        rising_ = releasing_ = false;
     } else {
-        const float bars = pm_state_ == kManifest ? 1.0f : sm.surge_fall_bars;
-        surge_lin_ = maxf(0.0f, surge_lin_ - dt / (snap ? 0.15f : maxf(bars * barlen, 1e-3f)));
+        surge_pre_ += (pre_target - surge_pre_) * follow_alpha(dt, snap ? 0.05f : sm.surge_pre_tau_beats * beat);
+        if (poss) {
+            if (!rising_) {   // start from what is visible now (carried value or build-up): no step on the downbeat
+                const float s = clamp01(maxf(surge_base_, surge_pre_));
+                surge_lin_ = 0.5f - std::sin(std::asin(1.0f - 2.0f * s) / 3.0f);   // inverse of smooth01
+                rising_ = true;
+                releasing_ = false;
+            }
+            surge_lin_ = minf(1.0f, surge_lin_ + dt / (snap ? 0.15f : maxf(sm.rise_beats * beat, 1e-3f)));
+            surge_base_ = smooth01(surge_lin_);
+        } else {
+            if (!releasing_) {   // latch the release length when it starts
+                releasing_ = true;
+                rising_ = false;
+                rel_s0_ = surge_base_;
+                rel_x_ = 0.0f;
+                const int si = m.section_at(position_s);
+                const int lab = si >= 0 ? m.sections[si].label : -1;
+                const float drop = bar > 0 && std::isfinite(m.bar_i[bar]) && std::isfinite(m.bar_i[bar - 1]) ? m.bar_i[bar - 1] - m.bar_i[bar] : 0.0f;
+                const bool quiet = lab == kSecBreak || lab == kSecOutro || drop >= sm.quiet_drop;
+                rel_t_ = maxf((quiet ? sm.surge_fall_quiet_bars : sm.surge_fall_bars) * barlen, 1e-3f);
+            }
+            rel_x_ = minf(1.0f, rel_x_ + dt / (snap ? 0.15f : rel_t_));
+            surge_base_ = rel_s0_ * std::pow(1.0f - rel_x_, sm.surge_release_pow);
+        }
     }
 
     // Flash: only on the climax downbeat entering POSSESSED, or a seek that lands within 1/4 beat after it.
@@ -198,7 +234,7 @@ void Activation::update_plan(const SongMap& m, const SongMapParams& sm, float dt
     out_.state = eff;
     out_.reveal_awake = reveal_[0];
     out_.reveal_manifest = reveal_[1];
-    out_.surge = smooth01(surge_lin_);
+    out_.surge = maxf(surge_base_, surge_pre_);
     out_.flash = flash_t_ > 0.0f ? flash_t_ / p.flash_s : 0.0f;
     out_.cooldown = 0.0f;
     out_.profile = prof_level_;

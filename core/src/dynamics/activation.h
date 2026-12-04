@@ -83,7 +83,11 @@ private:
     float prev_pos_ = -1.0f;
     int pm_bar_ = -1;             // bar of the previous frame
     int pm_state_ = kDormant;     // state in force from the plan (changes at bar edges)
-    float surge_lin_ = 0.0f;      // linear surge envelope before smoothing
+    float surge_lin_ = 0.0f;      // linear surge envelope before smoothing (rise)
+    float surge_base_ = 0.0f;     // surge from the rise / release (the output is max(base, pre))
+    float surge_pre_ = 0.0f;      // build-up before the drop
+    float rel_s0_ = 0.0f, rel_x_ = 0.0f, rel_t_ = 0.0f;   // release: start value, progress 0..1, duration in s
+    bool rising_ = false, releasing_ = false;
     float snap_t_ = 0.0f;         // seconds left of the post-seek fast easing
     float plan_lvl_ = 0.0f;       // smoothed plan level 0..1
     float anticip_s_ = 0.0f;      // smoothed anticipation
