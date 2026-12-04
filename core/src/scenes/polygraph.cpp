@@ -436,7 +436,8 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
             const float tx = x + 2.0f * u;
             if (tx + pixel_font::width_n(3, px) < pen_x - 2.0f * u) {
                 k.color(dl, kSlotHudDim, 0.9f);
-                pixel_font::draw(dl, tx, L.bottom() - 7.0f * px - 2.0f * u, px, bn.str(), kAlignLeft, 1.0f, fr.text_sink);
+                // above the onset baseline (L.bottom - pad), not on it (review #7)
+                pixel_font::draw(dl, tx, L.bottom() - pad - 7.0f * px - 2.0f * u, px, bn.str(), kAlignLeft, 1.0f, fr.text_sink);
             }
         }
     }
@@ -625,11 +626,13 @@ void build(DrawList& dl, const Frame& fr, const SceneCtx& c) {
         nl.t.append(kPenName[p]);
         k.color(dl, off_scale ? (k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotWarn) : kSlotHudDim, 1.0f);
         // name above, value below the pivot line, kept tight so each pair reads as one pen in narrow lanes
-        pixel_font::draw(dl, lx, py - 7.0f * px - spad, px, nl.str(), kAlignRight, 1.0f, fr.text_sink);
+        // one font pixel either side of the pivot line, so the pair is 2 px tighter and the next pen's
+        // name no longer touches this value (review #7)
+        pixel_font::draw(dl, lx, py - 7.0f * px - px, px, nl.str(), kAlignRight, 1.0f, fr.text_sink);
         Line vl;
         vl.t.append_fixed2(v);
         k.color(dl, kSlotHudDim, 1.0f);
-        pixel_font::draw(dl, lx, py + spad, px, vl.str(), kAlignRight, 1.0f, fr.text_sink);
+        pixel_font::draw(dl, lx, py + px, px, vl.str(), kAlignRight, 1.0f, fr.text_sink);
     }
 
     // ---- event pen: rides the channel baseline and kicks up for each anomaly

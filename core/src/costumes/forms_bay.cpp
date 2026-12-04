@@ -65,13 +65,14 @@ void bay(DrawList& dl, const Look& k, Rect b, float u, const BayIn& in) {
     }
     const float clock_r = x - gap;
     for (int pass = 0; pass < 2; ++pass) {   // ghost segments, then lit ones
-        // unlit segments at 10 % of the lit ink, so "00:28" never reads as "88:28" (QA #6)
-        if (pass == 0) k.color(dl, kSlotInk, 0.10f);
-        else k.color(dl, kSlotInk, 0.97f);
+        // unlit segments at 6 % (they composite to ~15 % on screen), lit ones in full HUD ink, so
+        // "00:28" never reads as "88:28" (QA #6, review #1)
+        if (pass == 0) k.color(dl, kSlotInk, 0.06f);
+        else k.color(dl, kSlotHud, 1.0f);
         for (int i = 0; i < nd; ++i) shapes::seven_seg(dl, xs[i], dy, dw, dh, t, digits[i], pass == 1);
     }
     const bool colon_on = !in.playing || std::fmod(secs, 1.0f) < 0.5f;
-    k.color(dl, kSlotInk, colon_on ? 0.97f : 0.10f);
+    k.color(dl, colon_on ? kSlotHud : kSlotInk, colon_on ? 1.0f : 0.06f);
     const float cx = xs[colon_at] - gap - cw + 0.5f * (cw - t);
     dl.rect(cx, dy + 0.3f * dh - 0.5f * t, t, t);
     dl.rect(cx, dy + 0.7f * dh - 0.5f * t, t, t);
@@ -92,7 +93,9 @@ void bay(DrawList& dl, const Look& k, Rect b, float u, const BayIn& in) {
     const float bw = bx1 - bx0;
     const float bh = maxf(hair * 3.0f, snap_dev(4.0f * u, hair));
     // six rows (LO MD HI COR PAN CLP) always end inside the bay, whatever the font rounding (QA #19)
-    const float row = snap_dev(minf(maxf(th + 3.0f * u, 11.0f * u), (b.h - th - 4.0f * u - 2.0f * u) / 5.0f), hair);
+    // one font pixel more pitch than before (review #5: COR and PAN touched); the 2 u group gap above COR
+    // went into the pitch, so the six rows still fit the same bay
+    const float row = snap_dev(minf(maxf(th + 3.0f * u, 11.0f * u) + px, (b.h - th - 1.0f * u) / 5.0f), hair);
     const char* tag[3] = {"LO", "MD", "HI"};
     const float val[3] = {unit(in.lo), unit(in.md), unit(in.hi)};
     const int slot[3] = {kSlotPrimary, kSlotSecondary, kSlotInk};
@@ -112,7 +115,7 @@ void bay(DrawList& dl, const Look& k, Rect b, float u, const BayIn& in) {
     }
     // correlation: -1 .. 0 .. +1 slot with a centre tick; out of phase (< -0.2) warns
     {
-        const float y = b.y + row * 3.0f + 2.0f * u;
+        const float y = b.y + row * 3.0f;
         txt(dl, k, in, rx, y, kSlotHudDim, 1.0f, "COR");
         const float by = snap_dev(y + 0.5f * th - 0.5f * bh, hair);
         k.color(dl, kSlotGrid, 1.0f);
@@ -128,7 +131,7 @@ void bay(DrawList& dl, const Look& k, Rect b, float u, const BayIn& in) {
     }
     // pan: cursor on a centred rule
     {
-        const float y = b.y + row * 4.0f + 2.0f * u;
+        const float y = b.y + row * 4.0f;
         txt(dl, k, in, rx, y, kSlotHudDim, 1.0f, "PAN");
         const float cy = snap_dev(y + 0.5f * th, hair);
         k.color(dl, kSlotInkDim, 0.8f);
@@ -143,7 +146,7 @@ void bay(DrawList& dl, const Look& k, Rect b, float u, const BayIn& in) {
     }
     // clip latches: 1 s after a full-scale sample, per channel
     {
-        const float ly = snap_dev(b.y + row * 5.0f + 2.0f * u, hair);
+        const float ly = snap_dev(b.y + row * 5.0f, hair);
         float lx = rx;
         lx += txt(dl, k, in, lx, ly, kSlotHudDim, 1.0f, "CLP") + 2.0f * px;
         const float s = snap_dev(th, hair);

@@ -64,7 +64,7 @@ const uint32_t kEmblemMatrix[kGlyphMatrixRows] = {
 // the emblem's two tick ladders (offset half a step, as on the strip). Closed shapes and straight ticks
 // only, no open hooks or spirals, so it cannot be read as a letter at 12-32 px.
 const int8_t kCapStrokes[] = {
-    9, 7,3, 25,3, 29,7, 29,25, 25,29, 7,29, 3,25, 3,7, 7,3,  // seal stamp, chamfered square
+    9, 5,3, 27,3, 29,5, 29,27, 27,29, 5,29, 3,27, 3,5, 5,3,  // seal stamp: square, 2-unit 45-degree chamfers
     5, 16,9, 23,16, 16,23, 9,16, 16,9,  // diamond on its point
     5, 15,15, 17,15, 17,17, 15,17, 15,15,  // core dot
     2, 6,11, 8,11,  // left tick ladder

@@ -170,10 +170,11 @@ void header(DrawList& dl, const stage::Geo& g, const Frame& f, const forms::Look
                         (show_lu ? gap + w_lu : 0.0f);
         return l + r <= right;
     };
+    // short width: LU goes first and the "// tradition" note stays as long as it can (review #4)
     while (!fits()) {
-        if (ai < 1) ++ai;
+        if (show_lu) show_lu = false;
         else if (si < 1) ++si;
-        else if (show_lu) show_lu = false;
+        else if (ai < 1) ++ai;
         else if (ai < 2) ++ai;
         else if (show_bar) show_bar = false;
         else if (si < 2) ++si;

@@ -200,8 +200,15 @@ void shide(DrawList& dl, const Look& k, const Rows& r, float a) {
             const float hh = minf(0.3f * p * r.th(i), 0.48f * p);
             const float yt = r.y(i) - hh, yb = r.y(i) + hh;
             const float ww = w * 0.82f;
-            const float xy[8] = {r.cx - ww + o0, yt, r.cx + ww + o0, yt, r.cx + ww + o1, yb, r.cx - ww + o1, yb};
-            dl.polygon(4, xy);
+            const float xy[10] = {r.cx - ww + o0, yt, r.cx + ww + o0, yt, r.cx + ww + o1, yb, r.cx - ww + o1, yb,
+                                  r.cx - ww + o0, yt};
+            // unlit rows are paper outlines (hot ones in vermilion); only the attack front of a hit (heat rising
+            // over the next older row) is filled, so a loud master whose heat stays high no longer reads as a
+            // solid wing pegged at full (review #8). The row width is the envelope either way.
+            const int older = i < r.n / 2 ? i - 1 : i + 1;   // history flows outward from the head row
+            const float h_old = older >= 0 && older < r.n ? r.h(older) : 0.0f;
+            if (pass == 1 && r.h(i) - h_old > 0.1f) dl.polygon(4, xy);
+            else dl.polyline(maxf(k.hair * 1.2f, 0.12f * p), 5, xy);
         }
     }
     dl.set_glow(0.0f);

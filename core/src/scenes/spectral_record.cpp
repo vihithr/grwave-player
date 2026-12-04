@@ -216,7 +216,8 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
             if (kicked) {   // the kick is printed over the low quarter of the record: the drum pattern reads back
                 // ink, not the record's own heat colours: the low bands are the hottest part of the print
                 k.color(dl, kSlotInk, 0.9f);
-                dl.rect(wf.x - 2.0f * u - 6.0f * u, y, kit::snap(0.25f * wf.w + 8.0f * u, hair),
+                // starts right of the bar-number column so it never crosses 046 / 045 (review #6)
+                dl.rect(wf.x, y, kit::snap(0.25f * wf.w, hair),
                         maxf(hair, kit::snap(2.0f * u, hair)));
             }
             if (!flag) continue;

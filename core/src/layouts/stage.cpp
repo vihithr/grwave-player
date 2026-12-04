@@ -268,7 +268,11 @@ void overlay(DrawList& dl, const Geo& g, const Frame& f, const ShowOut& sh, cons
                         : (f.title_len > 0 && f.duration_s > 0.0f) ? "STOPPED  //  PRESS PLAY"
                                                                      : "STANDBY  //  SUMMON A TRACK";
         const float w = pixel_font::width(s, g.px) + 16.0f * u, h = 7.0f * g.px + 10.0f * u;
-        const Rect pl = g.rect((b.cx() - g.st.x) / u - 0.5f * w / u, (b.cy() - g.st.y) / u - 0.5f * h / u, w / u, h / u);
+        // landscape: centred on S-01's scope panel, in the empty band between the CH1 trace and the CH2
+        // label (review #3); portrait keeps the body centre
+        const float pcx = g.lay.portrait ? b.cx() : b.x + 0.555f * b.w;
+        const float pcy = g.lay.portrait ? b.cy() : b.y + 0.41f * b.h;
+        const Rect pl = g.rect((pcx - g.st.x) / u - 0.5f * w / u, (pcy - g.st.y) / u - 0.5f * h / u, w / u, h / u);
         dl.set_color(kSlotScreen, 0.92f);
         dl.rect(pl.x, pl.y, pl.w, pl.h);
         dl.set_color(kSlotInkDim, 0.6f);
