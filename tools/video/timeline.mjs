@@ -102,7 +102,7 @@ function segments() {
   // 12. how it was built: the Kiro side of the project (real repo paths and counts), over a quiet CC0 piano bed
   const L0 = 160, K = (text, y, at, color = 'ink', px = 10, scale = 2) => ({ text, px, scale, color, y, at, type: 0.5, align: 'l', x: L0 });
   s.push({ name: 'KIRO', face: false, dur: 16,
-    bed: { i: 6, from: 0, fadeIn: 1.5, toEnd: true, fadeOut: 2.5 },
+    bed: { i: 3, from: 0, fadeIn: 1.0, toEnd: true, fadeOut: 2.5 },   // curtain call: Lantern Jig from its top
     card: { lines: [
       { text: 'HOW IT WAS BUILT // KIRO CREW', px: 12, scale: 3, color: 'acc', weight: '700', y: 120, at: 0.1, align: 'l', x: L0, bar: true },
       K('1 lead agent plans, writes contracts, accepts every delivery', 250, 0.8),
@@ -126,7 +126,6 @@ function segments() {
       { text: `${MUSIC}: Possession Protocol · Séance Frequency · Lantern Jig`, px: 10, scale: 2, color: 'dim', y: 700, at: 1.4 },
       { text: "Some modules adapted from the author's earlier MIT player. See README Provenance.", px: 10, scale: 2, color: 'dim', y: 750, at: 1.4 },
       { text: 'Rendered frame by frame from the real WASM core. No screen recording.', px: 10, scale: 2, color: 'dim', y: 800, at: 1.4 },
-      { text: 'Piano: Chopin, Marche funèbre (Xenopoulos, CC0)', px: 10, scale: 2, color: 'dim', y: 850, at: 1.4 },
     ] } });
   return s;
 }
