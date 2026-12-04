@@ -492,7 +492,7 @@ void plan_states(SongMapWork& w, Secs& s, const LabelOut& lo, SongMap& map) {
             for (int i = a; i < h; ++i) st[i] = kAwake;   // a build-up is never dormant: anticipation starts at its first bar
             for (int i = h; i < b; ++i) st[i] = kManifest;
             for (int i = a; i < b; ++i) map.bar_anticip[i] = static_cast<float>((i - a + 1.0) / (b - a));
-        } else if (sc >= p.manifest_s || (sc >= 0 && ss >= p.flat_sd && sc >= sm + 0.5 * ss)) {
+        } else if (sc >= p.manifest_s || (sc >= 0 && ss >= p.flat_sd && sc >= sm + 0.35 * ss)) {
             for (int i = a; i < b; ++i) st[i] = kManifest;
         } else if (sc >= p.awake_s) {
             for (int i = a; i < b; ++i) st[i] = kAwake;

@@ -194,7 +194,7 @@ struct SongMapParams {
     float build_slope = 0.035f;
     float build_rise = 0.35f;
     float outro_max_s = 30.0f;                   // OUTRO only within this long of the track end
-    float manifest_s = 0.25f;                    // section score threshold for MANIFEST
+    float manifest_s = 0.15f;                    // section score threshold for MANIFEST
     float awake_s = -0.6f;                       // section score threshold for AWAKE
     int manifest_lead_bars = 2;                  // POSSESSED is always entered from MANIFEST: at least this many bars
     float manifest_lead_s = 4.0f;                // ... and at least this long (one state dwell), at most 4 bars
