@@ -85,7 +85,7 @@ bool bar_features_step(SongMapWork& w) {
         hi = std::min(hi, n);
         const int lo = std::min(static_cast<int>(b.edges[i] * w.fps), hi - 1);
         const int cnt = hi - lo;
-        double pw = 0.0, lw = 0.0, hg = 0.0, sd = 0.0, pk = 0.0, ht = 0.0, fx = 0.0, cw = 0.0, cs = 0.0;
+        double pw = 0.0, lw = 0.0, hg = 0.0, sd = 0.0, pk = 0.0, cw = 0.0, cs = 0.0;
         double ch[kChroma] = {};
         int ons = 0;
         for (int k = lo; k < hi; ++k) {
@@ -94,15 +94,13 @@ bool bar_features_step(SongMapWork& w) {
             hg += f.high[k];
             sd += f.side[k];
             pk += f.peaks[k];
-            ht += f.height[k];
-            fx += f.flux[k];
             const double wt = static_cast<double>(f.pow[k]) + 1e-12;
             cw += wt;
             cs += f.cent[k] * wt;
             ons += w.onset_peak[k];
             for (int c = 0; c < kChroma; ++c) ch[c] += f.chroma[static_cast<size_t>(k) * kChroma + c];
         }
-        pw /= cnt; lw /= cnt; hg /= cnt; sd /= cnt; pk /= cnt; ht /= cnt; fx /= cnt;
+        pw /= cnt; lw /= cnt; hg /= cnt; sd /= cnt; pk /= cnt;
         const double loud = db(pw);
         const double lowdb = db(lw);
         b.loud[i] = static_cast<float>(loud);
@@ -114,8 +112,6 @@ bool bar_features_step(SongMapWork& w) {
         b.ons[i] = static_cast<float>(ons / std::max(static_cast<double>(b.dur[i]), 1e-3));
         b.width[i] = static_cast<float>(sd / (sd + pw + 1e-12));
         b.peaks[i] = static_cast<float>(pk);
-        b.height[i] = static_cast<float>(ht);
-        b.flux[i] = static_cast<float>(fx);
         b.silent[i] = loud < w.p.silence_db;
         for (int c = 0; c < kChroma; ++c) b.chroma_n[i][c] = static_cast<float>(ch[c]);   // raw sums until the last quantum
     }

@@ -171,11 +171,12 @@ int bars_from_beats_step(SongMapWork& w) {
     double* acc = w.cs1.data();
     double* chg = w.cs2.data();
     const int period = static_cast<int>(w.lag);
+    const int half_w = std::max(1, static_cast<int>(std::nearbyint(0.05 * w.fps)));   // accent window: +-50 ms
     double prev[kChroma] = {}, prev_norm = 0.0;
     for (int i = 0; i < nb; ++i) {
         const int b = w.beats[i];
         double a = 0.0;
-        for (int k = std::max(0, b - 2); k < std::min(n, b + 3); ++k) a += w.fr.lflux[k];
+        for (int k = std::max(0, b - half_w); k <= std::min(n - 1, b + half_w); ++k) a += w.fr.lflux[k];
         acc[i] = a;
         const int en = std::max(i + 1 < nb ? w.beats[i + 1] : std::min(n, b + period), b + 1);
         double cur[kChroma] = {};

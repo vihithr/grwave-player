@@ -54,8 +54,11 @@ void FrameStage::init(int rate, int hop, FrameStore* store) {
     bin_hz_ = static_cast<double>(an_rate_) / kFrameN;
     kl0_ = bin_of(30.0, an_rate_);
     kl1_ = bin_of(150.0, an_rate_);
-    kh0_ = bin_of(4000.0, an_rate_);
-    kh1_ = std::min(bin_of(10000.0, an_rate_), ny);
+    // High band 4..10 kHz, kept below the analysis Nyquist so a low input rate (8 kHz) cannot collapse it to nothing.
+    const double hi_lo_hz = std::min(4000.0, 0.35 * an_rate_);
+    const double hi_hi_hz = std::min(10000.0, 0.48 * an_rate_);
+    kh0_ = std::max(1, bin_of(hi_lo_hz, an_rate_));
+    kh1_ = std::min(ny, std::max(kh0_ + 1, bin_of(hi_hi_hz, an_rate_)));
     kc0_ = bin_of(50.0, an_rate_);
     kc1_ = kh1_;
     kf0_ = kl0_;

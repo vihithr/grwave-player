@@ -112,7 +112,8 @@ void Activation::update_plan(const SongMap& m, const SongMapParams& sm, float dt
     const int plan_state = m.bar_state[bar] > kPossessed ? kPossessed : static_cast<int>(m.bar_state[bar]);
 
     const float delta = position_s - prev_pos_;
-    const bool seek = !takeover && (delta > 0.5f || delta < -0.05f);
+    // A main-thread stall (background tab) can make delta up to ~1 s: that is not a seek, the bar edge below advances it.
+    const bool seek = !takeover && (delta > 1.0f || delta < -0.1f);
     bool edge = false;
     if (takeover) {
         pm_bar_ = bar;

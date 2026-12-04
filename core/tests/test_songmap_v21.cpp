@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "analysis/songmap.h"
+#include "analysis/songmap_internal.h"
+#include "dynamics/activation.h"
 #include "test.h"
 
 using namespace grwave;
@@ -61,8 +63,8 @@ void add_bars(Sig& out, Noise& nz, double bpm, int n_bars, double gain, bool lou
     for (int i = 0; i < n; ++i) out.push_back(static_cast<float>(x[i] * gain));
 }
 
-bool analyze(SongMapBuilder& b, const Sig& x) {
-    if (b.begin(kSr, static_cast<float>(x.size()) / kSr) < 0) return false;
+bool analyze(SongMapBuilder& b, const Sig& x, int rate = kSr) {
+    if (b.begin(rate, static_cast<float>(x.size()) / rate) < 0) return false;
     const int n = static_cast<int>(x.size());
     for (int pos = 0; pos < n;) {
         const int m = std::min(kSongMapChunk, n - pos);
@@ -129,4 +131,108 @@ GW_TEST(songmap_regions_sections_sync) {
         GW_CHECK_MSG(hit, "CLIMAX section %d has no region", k);
     }
     GW_CHECK(m.next_climax_bar(0) == m.regions[0].bar0);
+}
+
+// ---- T2 (A.2): low sample rate high band, seek tolerance of main-thread stalls --------------------------------------
+
+// 8 kHz input: the analysis rate is 8 kHz, so the old fixed 4..10 kHz band collapsed to zero width. A 3.2 kHz tone
+// burst on every beat (inside the guarded band, 2.8..3.84 kHz) must show up in the `high` frame feature.
+GW_TEST(songmap_low_sr_8khz) {
+    const int sr = 8000;
+    const double bpm = 120.0;
+    const int beat_n = static_cast<int>(60.0 / bpm * sr);
+    Sig x;
+    for (int k = 0; k < 40; ++k) {
+        for (int i = 0; i < beat_n; ++i) {
+            const double t = static_cast<double>(i) / sr;
+            const double kick = 0.5 * std::sin(kPi2 * 60.0 * t) * std::exp(-t * 12.0);
+            const double burst = i < beat_n / 4 ? 0.25 * std::sin(kPi2 * 3200.0 * t) * std::exp(-t * 15.0) : 0.0;
+            x.push_back(static_cast<float>(kick + burst));
+        }
+    }
+    SongMapBuilder b;
+    analyze(b, x, sr);   // must finish without a crash; the map itself may or may not lock on such a short toy track
+    const sm::SongMapWork* w = b.work();
+    GW_CHECK(w != nullptr);
+    if (!w) return;
+    GW_CHECK_MSG(w->fr.n > 100, "%d frames", w->fr.n);
+    float hmax = 0.0f;
+    for (int i = 0; i < w->fr.n; ++i) hmax = std::max(hmax, w->fr.high[i]);
+    GW_CHECK_MSG(hmax > 0.0f, "high feature is zero at 8 kHz");
+}
+
+namespace {
+
+// 16 bars of 2 s (120 BPM): AWAKE, bars 8-11 POSSESSED, AWAKE again.
+SongMap stall_map() {
+    SongMap m;
+    m.valid = true;
+    m.duration_s = 32.0f;
+    m.sample_rate = 44100;
+    m.bpm = 120.0f;
+    m.conf = 0.5f;
+    m.locked = true;
+    m.n_bars = 16;
+    for (int i = 0; i <= 16; ++i) m.bar_t[i] = 2.0f * static_cast<float>(i);
+    for (int i = 0; i < 16; ++i) m.bar_state[i] = static_cast<std::uint8_t>(i >= 8 && i < 12 ? 3 : 1);
+    m.n_sections = 1;
+    m.sections[0].bar0 = 0;
+    m.sections[0].bar1 = 16;
+    m.sections[0].t0 = 0.0f;
+    m.sections[0].t1 = 32.0f;
+    m.n_regions = 1;
+    m.climax_count = 1;
+    m.regions[0].bar0 = 8;
+    m.regions[0].bar1 = 12;
+    return m;
+}
+
+struct StallRig {
+    Activation a;
+    ActivationParams p;
+    SongMapParams sm;
+    float pos = 0.0f;
+    int flashes = 0;
+    float prev_flash = 0.0f;
+
+    void step(float dt) {
+        float bands[kBandCount];
+        for (float& v : bands) v = 0.6f;
+        const float lv[4] = {0.6f, 0.6f, 0.6f, 0.6f};
+        a.step(bands, lv, dt, true, false, p, 0.5f, pos, 32.0f, &sm);
+        if (a.out().flash > 0.0f && prev_flash <= 0.0f) ++flashes;
+        prev_flash = a.out().flash;
+        pos += dt;
+    }
+    void run_until(float t, float dt) {
+        while (pos < t) step(dt);
+    }
+};
+
+}  // namespace
+
+// A 0.8 s jump of the playhead is a stalled main thread, not a seek: the plan state advances at the bar edge, the surge
+// falls on its normal two-bar curve (no snap) and no flash fires. A 3 s jump is a seek: the surge snaps down in 0.15 s.
+GW_TEST(activation_stall_is_not_a_seek) {
+    const SongMap m = stall_map();
+    const float dt = 1.0f / 60.0f;
+    StallRig stall;
+    stall.a.set_songmap(&m);
+    stall.run_until(23.6f, dt);   // bar 11, the last POSSESSED bar
+    GW_CHECK(stall.a.out().state == kPossessed && stall.a.out().surge > 0.99f);
+    const int flashes = stall.flashes;
+    stall.pos += 0.8f;            // stall: lands in bar 12 (AWAKE)
+    for (int i = 0; i < 6; ++i) stall.step(dt);
+    GW_CHECK_MSG(stall.a.out().state == kAwake, "state %d after a stall", stall.a.out().state);
+    GW_CHECK_MSG(stall.a.out().surge > 0.9f, "surge %f snapped after a stall", stall.a.out().surge);
+    GW_CHECK(stall.flashes == flashes);
+
+    StallRig seek;
+    seek.a.set_songmap(&m);
+    seek.run_until(23.6f, dt);
+    seek.pos += 3.0f;             // seek: bar 13
+    for (int i = 0; i < 6; ++i) seek.step(dt);
+    GW_CHECK_MSG(seek.a.out().state == kAwake, "state %d after a seek", seek.a.out().state);
+    GW_CHECK_MSG(seek.a.out().surge < 0.5f, "surge %f did not snap after a seek", seek.a.out().surge);
+    GW_CHECK(seek.flashes == flashes);
 }

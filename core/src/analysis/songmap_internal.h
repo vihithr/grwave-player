@@ -39,8 +39,8 @@ struct BarStore {
     double edges[kSongMapMaxBars + 1] = {};   // seconds
     float loud[kSongMapMaxBars] = {}, low[kSongMapMaxBars] = {}, lowshare[kSongMapMaxBars] = {};
     float high[kSongMapMaxBars] = {}, cent[kSongMapMaxBars] = {}, ons[kSongMapMaxBars] = {};
-    float width[kSongMapMaxBars] = {}, peaks[kSongMapMaxBars] = {}, height[kSongMapMaxBars] = {};
-    float flux[kSongMapMaxBars] = {}, dur[kSongMapMaxBars] = {};
+    float width[kSongMapMaxBars] = {}, peaks[kSongMapMaxBars] = {};
+    float dur[kSongMapMaxBars] = {};
     float pc_active[kSongMapMaxBars] = {}, entropy[kSongMapMaxBars] = {};
     float hchange[kSongMapMaxBars] = {}, keydist[kSongMapMaxBars] = {};
     float chroma_n[kSongMapMaxBars][kChroma] = {};   // chroma / its maximum
