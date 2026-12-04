@@ -127,6 +127,7 @@ void Activation::update_plan(const SongMap& m, const SongMapParams& sm, float dt
         pm_bar_ = bar;
         pm_state_ = plan_state;
         snap_t_ = 0.2f;
+        surge_pre_ = 0.0f;   // a seek never carries the old build-up's pre-rise
     } else if (bar != pm_bar_) {
         pm_bar_ = bar;
         pm_state_ = plan_state;
@@ -148,15 +149,35 @@ void Activation::update_plan(const SongMap& m, const SongMapParams& sm, float dt
         reveal_[k] += (want - reveal_[k]) * follow_alpha(dt, want > reveal_[k] ? rise_tau : fall_tau);
     }
 
+    // Live modulation inside the state: drive = plan_mix * plan_level + (1 - plan_mix) * live. Updated before the
+    // surge so the pre-rise below reads this frame's anticipation.
+    const float bi = std::isfinite(m.bar_i[bar]) ? m.bar_i[bar] : 0.0f;
+    const float u = clamp01(0.5f + 0.25f * bi);
+    const float lvl = kBandLo[pm_state_] + (kBandHi[pm_state_] - kBandLo[pm_state_]) * u;
+    const float an = std::isfinite(m.bar_anticip[bar]) ? clamp01(m.bar_anticip[bar]) : 0.0f;
+    if (takeover || seek) {
+        plan_lvl_ = lvl;
+        anticip_s_ = an;
+    } else {
+        plan_lvl_ += (lvl - plan_lvl_) * follow_alpha(dt, 0.25f);
+        anticip_s_ += (an - anticip_s_) * follow_alpha(dt, 0.25f);
+    }
+
     // Surge: rises over rise_beats on the entry downbeat; before a planned entry it pre-rises with the anticipation
-    // (no flash); after the region it is released with an ease-out curve over surge_fall_bars (surge_fall_quiet_bars
-    // when the bar after the region is quiet). The output is max(base, pre).
+    // (no flash), or, where no BUILD was marked, with the progress towards the entry at 60 % of the cap; after the
+    // region it is released with an ease-out curve over surge_fall_bars (surge_fall_quiet_bars when the bar after
+    // the region is quiet). The output is max(base, pre). Silent bars never pre-rise.
     const bool poss = playing && !reduced_motion && pm_state_ == kPossessed;
     float pre_target = 0.0f;
-    if (playing && !reduced_motion && pm_state_ != kPossessed) {
+    if (playing && !reduced_motion && pm_state_ != kPossessed && !m.silent_bar[bar]) {
         for (int k = 1; k <= 8 && bar + k < m.n_bars; ++k) {
             if (m.bar_state[bar + k] < kPossessed) continue;
-            if (m.bar_t[bar + k] - position_s <= sm.surge_pre_bars * barlen) pre_target = minf(sm.surge_pre_max, anticip_s_);
+            const float win = sm.surge_pre_bars * barlen;
+            const float dist = m.bar_t[bar + k] - position_s;
+            if (dist <= win && win > 0.0f) {
+                const float fallback = 0.6f * sm.surge_pre_max * clamp01(1.0f - dist / win);
+                pre_target = minf(sm.surge_pre_max, maxf(anticip_s_, fallback));
+            }
             break;
         }
     }
@@ -216,18 +237,6 @@ void Activation::update_plan(const SongMap& m, const SongMapParams& sm, float dt
     dwell_ = 0.0f;
     climax_ = cooldown_ = 0.0f;
 
-    // Live modulation inside the state: drive = plan_mix * plan_level + (1 - plan_mix) * live.
-    const float bi = std::isfinite(m.bar_i[bar]) ? m.bar_i[bar] : 0.0f;
-    const float u = clamp01(0.5f + 0.25f * bi);
-    const float lvl = kBandLo[pm_state_] + (kBandHi[pm_state_] - kBandLo[pm_state_]) * u;
-    const float an = std::isfinite(m.bar_anticip[bar]) ? clamp01(m.bar_anticip[bar]) : 0.0f;
-    if (takeover || seek) {
-        plan_lvl_ = lvl;
-        anticip_s_ = an;
-    } else {
-        plan_lvl_ += (lvl - plan_lvl_) * follow_alpha(dt, 0.25f);
-        anticip_s_ += (an - anticip_s_) * follow_alpha(dt, 0.25f);
-    }
     const float mix = clamp01(sm.plan_mix);
     out_.drive = playing ? unit(mix * plan_lvl_ + (1.0f - mix) * out_.drive) : 0.0f;
 

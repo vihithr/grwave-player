@@ -407,6 +407,58 @@ GW_TEST(songmap_manifest_before_possessed) {
         GW_CHECK_MSG(a0 == 0 || n >= p.manifest_lead_bars, "region %d at bar %d: %d MANIFEST bars before it", r, a0, n);
         GW_CHECK_MSG(a0 == 0 || n >= 4 || t >= p.manifest_lead_s - 1e-3f, "region %d: run-in %.2f s", r, t);
         const int b1 = m.regions[r].bar1;
-        if (b1 < m.n_bars) GW_CHECK_MSG(m.bar_state[b1] >= kManifest, "bar %d after region %d is state %d", b1, r, m.bar_state[b1]);
+        // the tail is MANIFEST unless the region falls into a quiet bar (the costume then leaves with the music)
+        const bool quiet = b1 < m.n_bars && m.bar_i[b1 - 1] - m.bar_i[b1] >= p.quiet_drop;
+        if (b1 < m.n_bars && !quiet)
+            GW_CHECK_MSG(m.bar_state[b1] >= kManifest, "bar %d after region %d is state %d", b1, r, m.bar_state[b1]);
+    }
+}
+
+// ---- review fixes 2026-12-04 ---------------------------------------------------------------------------------------
+
+// A drop with no BUILD marked (anticipation 0 everywhere): the surge still pre-rises over the last 2 bars, to at
+// most 60 % of surge_pre_max, with no flash and no step.
+GW_TEST(activation_prerise_without_build) {
+    SongMap m = drop_map(false);
+    m.bar_anticip[6] = m.bar_anticip[7] = 0.0f;
+    DropRig r;
+    r.a.set_songmap(&m);
+    r.run(11.5f);
+    GW_CHECK_MSG(r.a.out().surge == 0.0f, "surge %f before the window", r.a.out().surge);
+    r.run(15.9f, 11.5f);
+    GW_CHECK_MSG(r.a.out().surge > 0.05f, "no pre-rise without a build: %f", r.a.out().surge);
+    GW_CHECK_MSG(r.max_surge <= 0.6f * r.sm.surge_pre_max + 1e-3f, "fallback pre-rise %f", r.max_surge);
+    GW_CHECK_MSG(r.max_flash == 0.0f && r.max_step <= 0.05f, "flash %f step %f", r.max_flash, r.max_step);
+}
+
+// A seek from the end of the build-up back to the quiet start drops the pre-rise at once.
+GW_TEST(activation_seek_clears_prerise) {
+    const SongMap m = drop_map(false);
+    DropRig r;
+    r.a.set_songmap(&m);
+    r.run(15.5f);
+    GW_CHECK(r.a.out().surge > 0.1f);
+    r.pos = 2.0f;   // seek back
+    r.step(1.0f / 60.0f);
+    GW_CHECK_MSG(r.a.out().surge == 0.0f, "surge %f right after the seek", r.a.out().surge);
+}
+
+// A loud section that stops dead into a quiet one: the bar after the region is not held at MANIFEST.
+GW_TEST(songmap_no_manifest_tail_into_quiet) {
+    Noise nz;
+    Sig x;
+    add_bars(x, nz, 120.0, 12, 0.3, false);
+    add_bars(x, nz, 120.0, 12, 0.9, true);
+    add_bars(x, nz, 120.0, 12, 0.05, false);
+    SongMapBuilder b;
+    GW_CHECK(analyze(b, x));
+    const SongMap& m = b.result();
+    const SongMapParams p;
+    GW_CHECK(m.n_regions >= 1);
+    for (int r = 0; r < m.n_regions; ++r) {
+        const int b1 = m.regions[r].bar1;
+        if (b1 >= m.n_bars || m.silent_bar[b1]) continue;
+        if (m.bar_i[b1 - 1] - m.bar_i[b1] >= p.quiet_drop)
+            GW_CHECK_MSG(m.bar_state[b1] < kManifest, "quiet bar %d after region %d held at state %d", b1, r, m.bar_state[b1]);
     }
 }

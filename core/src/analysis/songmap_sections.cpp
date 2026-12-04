@@ -564,12 +564,13 @@ void plan_states(SongMapWork& w, Secs& s, const LabelOut& lo, SongMap& map) {
         }
         nr = m;
     }
-    // safety ceiling on the audible duration
+    // safety ceiling on the audible duration (silent bars do not count, as in the final share)
     const double cap = p.ceiling * aud;
     auto total = [&]() {
         double t = 0.0;
         for (int r = 0; r < nr; ++r)
-            for (int i = ra[r]; i < rb[r]; ++i) t += bar_s(i);
+            for (int i = ra[r]; i < rb[r]; ++i)
+                if (!B.silent[i]) t += bar_s(i);
         return t;
     };
     if (total() > cap) {
@@ -630,7 +631,15 @@ void plan_states(SongMapWork& w, Secs& s, const LabelOut& lo, SongMap& map) {
             if (st[i] < kManifest) st[i] = kManifest;
             t += bar_s(i);
         }
-        for (int i = rb[r], n = 0; i < nb && n < p.manifest_tail_bars; ++i, ++n) {
+        // the tail is skipped when the region falls into a quiet bar (BREAK / OUTRO / intensity drop), the same
+        // rule the runtime uses for its quick release, so the costume leaves with the music
+        bool quiet_after = false;
+        if (rb[r] < nb) {
+            for (int k = 0; k < s.n; ++k)
+                if (s.a[k] <= rb[r] && rb[r] < s.b[k]) quiet_after = s.lab[k] == kSecBreak || s.lab[k] == kSecOutro;
+            if (rb[r] > 0 && B.Is[rb[r] - 1] - B.Is[rb[r]] >= p.quiet_drop) quiet_after = true;
+        }
+        for (int i = rb[r], n = 0; !quiet_after && i < nb && n < p.manifest_tail_bars; ++i, ++n) {
             if (B.silent[i] || st[i] == kPossessed) break;
             if (st[i] < kManifest) st[i] = kManifest;
         }
