@@ -383,3 +383,30 @@ GW_TEST(activation_seek_and_reset_still_snap) {
     s.a.reset();
     GW_CHECK(s.a.out().surge == 0.0f && s.a.out().reveal_awake == 0.0f && s.a.out().reveal_manifest == 0.0f);
 }
+
+// ---- T4b: POSSESSED is always entered from MANIFEST -------------------------------------------------------------
+
+// A quiet verse straight into a hard drop (no build-up): the bars before every region are MANIFEST for at least
+// manifest_lead_bars and manifest_lead_s, so the plan never steps AWAKE -> POSSESSED.
+GW_TEST(songmap_manifest_before_possessed) {
+    Noise nz;
+    Sig x;
+    add_bars(x, nz, 120.0, 12, 0.3, false);
+    add_bars(x, nz, 120.0, 16, 0.9, true);
+    add_bars(x, nz, 120.0, 8, 0.3, false);
+    SongMapBuilder b;
+    GW_CHECK(analyze(b, x));
+    const SongMap& m = b.result();
+    const SongMapParams p;
+    GW_CHECK(m.n_regions >= 1);
+    for (int r = 0; r < m.n_regions; ++r) {
+        const int a0 = m.regions[r].bar0;
+        float t = 0.0f;
+        int n = 0;
+        for (int i = a0 - 1; i >= 0 && m.bar_state[i] == kManifest; --i, ++n) t += m.bar_t[i + 1] - m.bar_t[i];
+        GW_CHECK_MSG(a0 == 0 || n >= p.manifest_lead_bars, "region %d at bar %d: %d MANIFEST bars before it", r, a0, n);
+        GW_CHECK_MSG(a0 == 0 || n >= 4 || t >= p.manifest_lead_s - 1e-3f, "region %d: run-in %.2f s", r, t);
+        const int b1 = m.regions[r].bar1;
+        if (b1 < m.n_bars) GW_CHECK_MSG(m.bar_state[b1] >= kManifest, "bar %d after region %d is state %d", b1, r, m.bar_state[b1]);
+    }
+}

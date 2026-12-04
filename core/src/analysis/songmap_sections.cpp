@@ -621,6 +621,20 @@ void plan_states(SongMapWork& w, Secs& s, const LabelOut& lo, SongMap& map) {
             ++map.n_regions;
         }
     }
+    // POSSESSED is entered from MANIFEST and left through it: raise the run-in and tail bars (never over a silent bar)
+    for (int r = 0; r < nr; ++r) {
+        double t = 0.0;
+        for (int i = ra[r] - 1, n = 0; i >= 0 && n < 4; --i, ++n) {
+            if (B.silent[i] || st[i] == kPossessed) break;
+            if (n >= p.manifest_lead_bars && t >= p.manifest_lead_s) break;
+            if (st[i] < kManifest) st[i] = kManifest;
+            t += bar_s(i);
+        }
+        for (int i = rb[r], n = 0; i < nb && n < p.manifest_tail_bars; ++i, ++n) {
+            if (B.silent[i] || st[i] == kPossessed) break;
+            if (st[i] < kManifest) st[i] = kManifest;
+        }
+    }
     double poss = 0.0;
     for (int i = 0; i < nb; ++i) {
         if (B.silent[i]) st[i] = kDormant;
