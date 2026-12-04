@@ -528,8 +528,7 @@ void plan_states(SongMapWork& w, Secs& s, const LabelOut& lo, SongMap& map) {
     int ra[kWorkSecs], rb[kWorkSecs];
     double rs[kWorkSecs];
     int nr = 0;
-    for (int k = 0; k < s.n; ++k) {
-        if (s.lab[k] != kSecClimax) continue;
+    auto add_region = [&](int k) {
         const double sc = s.S[k];
         int a0 = s.a[k];
         // enter on the first phrase downbeat where the climax is actually up (not the section's run-in)
@@ -550,6 +549,25 @@ void plan_states(SongMapWork& w, Secs& s, const LabelOut& lo, SongMap& map) {
         // a0 grows with k (each section starts after the previous one ends), so the list is already sorted by start
         ra[nr] = a0; rb[nr] = b0; rs[nr] = sc;
         ++nr;
+    };
+    for (int k = 0; k < s.n; ++k)
+        if (s.lab[k] == kSecClimax) add_region(k);
+    // every track gets at least one possession (owner decision 2026-12-05): with no CLIMAX section, the most
+    // likely one is promoted, the highest-scoring audible section that is not a break, intro or outro
+    if (nr == 0 && s.n > 0) {
+        int best = -1;
+        for (int pass = 0; pass < 2 && best < 0; ++pass)
+            for (int k = 0; k < s.n; ++k) {
+                if (pass == 0 && (s.lab[k] == kSecBreak || s.lab[k] == kSecIntro || s.lab[k] == kSecOutro)) continue;
+                int loud = 0;
+                for (int i = s.a[k]; i < s.b[k]; ++i) loud += B.silent[i] ? 0 : 1;
+                if (loud < 2) continue;
+                if (best < 0 || s.S[k] > s.S[best]) best = k;
+            }
+        if (best >= 0) {
+            s.lab[best] = kSecClimax;
+            add_region(best);
+        }
     }
     {   // merge overlapping and near regions: afterwards every gap is > merge_gap_bars, so nothing is counted twice
         int m = 0;

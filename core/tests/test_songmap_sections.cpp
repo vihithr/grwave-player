@@ -322,16 +322,16 @@ GW_TEST(songmap_sections_riser_drop_and_flat_track) {
     }
     GW_CHECK(m.share > 0.0f && m.share <= 0.35f);
 
-    // Flat track: nothing to possess, nothing but the intro / outro changes.
+    // Flat track: every track still gets one possession (owner decision 2026-12-05), the most likely section;
+    // apart from that one run (MANIFEST in, POSSESSED, MANIFEST out) nothing but the intro / outro changes.
     SongMapBuilder f;
     GW_CHECK(analyze(f, flat_sig()));
     const SongMap& fm = f.result();
     check_invariants(fm);
-    GW_CHECK(count_label(fm, kSecClimax) == 0 && fm.n_regions == 0 && fm.share == 0.0f);
-    for (int i = 0; i < fm.n_bars; ++i) GW_CHECK(fm.bar_state[i] != 3);
+    GW_CHECK(count_label(fm, kSecClimax) == 1 && fm.n_regions == 1 && fm.share > 0.0f);
     int changes = 0;
     for (int i = 6; i + 1 < fm.n_bars; ++i) changes += fm.bar_state[i] != fm.bar_state[i + 1];
-    GW_CHECK_MSG(changes == 0, "%d state changes after the intro", changes);
+    GW_CHECK_MSG(changes <= 4, "%d state changes after the intro", changes);
 }
 
 GW_TEST(songmap_sections_two_climaxes_and_crescendo) {

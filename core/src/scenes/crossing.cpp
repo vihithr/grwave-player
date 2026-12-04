@@ -21,13 +21,14 @@
 //                           62 .. 100 % of the largest size; the one you pass through keeps growing (up to
 //                           ~5.6x, its full figure and its last waveform drawn over the corridor) and fades
 //                           as you pass under it
-//   light bands             twelve streaks of light run along the outside of the walls toward you (parallax);
-//                           a band's brightness follows its spectrum band
+//   light bands             POSSESSED only (ramp in with the surge): twelve streaks of light run along the
+//                           outside of the walls toward you (parallax); a band's brightness follows its band
 //   band[b]                 eight vertex marks on the two nearest gates: cross arm = band value, hot > 0.72
 //   pan                     vanishing point +-6 units
-// States: DORMANT octagon gates in data slots, slowly turning; AWAKE the archetype threshold in accents
-// (upright); MANIFEST the threshold's structure is filled (beams, flowers, stamps, nodes) and corner glyphs
-// frame the window; POSSESSED the nearest rim and trace glow.
+// States: DORMANT octagon gates in data slots at scattered angles; AWAKE the octagons morph smoothly into the
+// archetype threshold and the corridor turns into an even spiral (it keeps turning in every state);
+// MANIFEST the threshold's structure is filled (beams, flowers, stamps, nodes) and corner glyphs frame the
+// window; POSSESSED the light bands stream in and the nearest rim and trace glow.
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -154,6 +155,33 @@ void at(const Contour& c, float t, float* x, float* y) {
     *y = c.xy[2 * i + 1] + (c.xy[2 * j + 1] - c.xy[2 * i + 1]) * s;
 }
 
+// The costume goes on gradually: w 0 is the neutral octagon, 1 the archetype's threshold, in between both
+// are resampled on kMaxV points by perimeter fraction and blended (the octagon is phased so its sample 0
+// sits at the same angle as the threshold's first vertex, so the morph does not twist).
+void morph_contour(int form, float w, Contour& c) {
+    if (w <= 0.001f) { make_contour(-1, c); return; }
+    if (w >= 0.999f) { make_contour(form, c); return; }
+    Contour o, a;
+    make_contour(-1, o);
+    make_contour(form, a);
+    float ph = (std::atan2(a.xy[1], a.xy[0]) - kPi / 8.0f) / kTau;
+    ph -= std::floor(ph);
+    c.n = kMaxV;
+    for (int i = 0; i < kMaxV; ++i) {
+        const float t = static_cast<float>(i) / kMaxV;
+        float ox, oy, ax, ay;
+        at(o, t + ph, &ox, &oy);
+        at(a, t, &ax, &ay);
+        c.xy[2 * i] = ox + (ax - ox) * w;
+        c.xy[2 * i + 1] = oy + (ay - oy) * w;
+    }
+    c.cx0 = a.cx0 * w;
+    c.cy0 = a.cy0 * w;
+    c.ex = 1.0f + (a.ex - 1.0f) * w;
+    c.ey = 1.0f + (a.ey - 1.0f) * w;
+    finish(c);
+}
+
 struct Gate {
     float s;      // half-height in px
     float q;      // size relative to the nearest gate at its largest (depth cue: 1 near .. ~0.2 far)
@@ -209,7 +237,7 @@ void structure(DrawList& dl, const forms::Look& k, const View& v, int form, floa
     };
     const float lw = maxf(hair, kit::snap(1.0f * u, hair));
     const float sw = maxf(hair, kit::snap(0.6f * rw, hair));   // structure lines follow the rim's depth weight
-    const bool full = q > 0.75f;                                // the two nearest gates carry the whole figure
+    const bool full = q > 0.55f;                                // the nearest tier carries the whole figure
     switch (form) {
         case kFieldAlchemy: {   // inscribed triangle, nodes at the cardinal points; near: hexagram + inner circle
             k.color(dl, k.acc(kAccent), (full ? 0.8f : 0.5f) * la);
@@ -257,7 +285,7 @@ void structure(DrawList& dl, const forms::Look& k, const View& v, int form, floa
                 k.color(dl, k.acc(kAccent2), 0.6f * la);
                 dl.polyline(sw, nd, d);
             }
-            if (fa <= 0.01f || q < 0.6f) break;
+            if (fa <= 0.01f || q < 0.3f) break;
             static const int kCol[3] = {kAccent, kAccent2, kAccent3};
             const float ds = maxf(hair * 2.0f, 0.09f * v.s);
             for (int cc = 0; cc < 3; ++cc) {
@@ -354,10 +382,11 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     const float pad = 8.0f * u;
     const float foot = lab + 6.0f * u;
     const Rect T{B.x + pad, B.y + pad, B.w - 2.0f * pad, B.h - 2.0f * pad - foot};
-    const bool acc = k.r1 > 0.5f;
-    const int form = acc ? static_cast<int>(k.a->field) : -1;
+    const float w = smooth01(clamp01((k.r1 - 0.1f) / 0.8f));   // costume morph, eased over AWAKE's reveal
+    const bool acc = w > 0.5f;
+    const int form = static_cast<int>(k.a->field);
     Contour con;
-    make_contour(form, con);
+    morph_contour(form, w, con);
     const float vx = T.cx() + clampf(ft.pan, -1.0f, 1.0f) * 6.0f * u, vy = T.cy();
     // Exponential corridor (one step of kStep in size per gate, as in the prior DIVE): a gate of index i has
     // half-height smax * kStep^(frac - i). g[1] is the nearest whole gate (smax / kStep .. smax, it carries the
@@ -373,7 +402,13 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         G.age = base + i;   // invariant while the gate travels: i drops by one when base steps
         G.s = smax * std::pow(kStep, frac - static_cast<float>(i));
         G.q = minf(1.0f, G.s / smax);
-        G.rot = form < 0 ? static_cast<float>(G.age % 17) * 0.38f + rot : 0.0f;
+        // the corridor keeps turning in every state: the octagons at scattered angles; the costumed gates as
+        // a vortex (deeper gates turned further, each one untwisting as it comes toward you and standing
+        // upright from the nearest whole gate on, so the gate you read is level and fits the window).
+        // Blended with the morph so nothing jumps.
+        const float d = static_cast<float>(i) - frac;   // depth in gates, continuous while a gate travels
+        const float vortex = 0.22f * std::pow(maxf(0.0f, d - 1.0f), 1.3f);
+        G.rot = (1.0f - w) * (rot + static_cast<float>(G.age % 17) * 0.38f) + w * vortex;
         // depth cue: born out of the far dark, full on the near gates
         float a = clamp01(0.15f + 0.85f * std::pow(G.q, 0.8f));
         if (i == kGates) a *= frac;
@@ -418,7 +453,8 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     // ---- light bands: streaks of light running along the outside of the walls toward you, on the same
     // exponential law at a slightly faster pace (parallax), each tapering from a faint tail to a bright head
     // and sweeping out past the window edges. A band's brightness follows its spectrum band.
-    {
+    // They are POSSESSED's costume, like the procession's emblem: absent before, they ramp in with the surge.
+    if (const float pz = smooth01(clamp01(2.0f * k.surge)); pz > 0.01f) {
         constexpr int kBands = 12;
         const float reach = 0.5f * (con.ex + con.ey);
         const float wmax = maxf(hair, kit::snap(3.4f * u, hair));
@@ -429,7 +465,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
             const float theta = kTau * (static_cast<float>(i) + 0.6f * hash01(h + 3u)) / kBands + 0.4f * rot;
             const float rr = reach * (1.12f + 0.4f * hash01(h + 7u));
             const float bv = f.bands ? unit(f.bands[(i * 7 + 3) % kBandCount]) : 0.0f;
-            const float oa = clamp01(5.0f * uo) * clamp01(4.0f * (1.0f - uo)) * (0.5f + 0.5f * bv);
+            const float oa = clamp01(5.0f * uo) * clamp01(4.0f * (1.0f - uo)) * (0.5f + 0.5f * bv) * pz;
             if (oa < 0.02f) continue;
             const float cs = std::cos(theta), sn = std::sin(theta);
             const int slot = acc ? k.acc(i % 2 ? kAccentGlow : kAccent2) : (i % 2 ? kSlotPrimary : kSlotSecondary);
@@ -485,7 +521,13 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         const bool is_near = i == near;
         const int slot = stage_slot(G.age);
         // the far gates are bare rims: the figure is read on the near ones, depth on the receding rims
-        if (acc && G.q > 0.45f) structure(dl, k, v, form, G.a, k.r2 * G.a, G.q, G.lw, hair, u);
+        // three lit tiers with depth (near: the whole figure at full light; middle: outline and fills, dimmer;
+        // far: outline only, faint), each fading in as it comes out of the dark so no tier pops
+        if (w > 0.01f && G.q > 0.2f) {
+            const float tier = smooth01(clamp01((G.q - 0.2f) / 0.1f)) * (0.3f + 0.7f * smooth01(clamp01((G.q - 0.2f) / 0.7f)));
+            const float fill = G.q > 0.3f ? smooth01(clamp01((G.q - 0.3f) / 0.1f)) * std::pow(G.q, 0.8f) : 0.0f;
+            structure(dl, k, v, form, w * G.a * tier, w * k.r2 * G.a * fill, G.q, G.lw, hair, u);
+        }
         // rim
         {
             float rim[2 * (kMaxV + 1)];
@@ -537,8 +579,8 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         dl.polyline(is_near ? maxf(hair, kit::snap(1.5f * u, hair)) : hair, kScopePoints + 1, tr);
         dl.set_glow(0.0f);
     }
-    // band marks on the two nearest gates (cross arm = band value)
-    for (int i = near; i <= near + 1; ++i) {
+    // band marks on the three nearest gates (cross arm = band value), smaller and dimmer with depth
+    for (int i = near; i <= near + 2; ++i) {
         if (!g[i].on || !f.bands) continue;
         const View v = view(g[i]);
         for (int pass = 0; pass < 2; ++pass) {
@@ -549,7 +591,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
                 float ux, uy, x, y;
                 at(con, (static_cast<float>(j) + 0.5f) / kMarks, &ux, &uy);
                 v.p(ux, uy, &x, &y);
-                const float arm = (2.0f + 8.0f * bv) * u * (i == near ? 1.0f : 0.8f);
+                const float arm = (2.0f + 8.0f * bv) * u * (i == near ? 1.0f : i == near + 1 ? 0.75f : 0.5f);
                 const float aw = i == near ? maxf(hair, kit::snap(1.0f * u, hair)) : hair;
                 dl.line(x - arm, y, x + arm, y, aw);
                 dl.line(x, y - arm, x, y + arm, aw);
@@ -567,7 +609,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         dl.clip_rect(c.clip.x, c.clip.y, c.clip.w, c.clip.h);
         dl.clip_rect(T.x, T.y, T.w, T.h);
         if (k.surge > 0.02f) dl.set_glow(0.5f * k.surge);
-        if (acc) structure(dl, k, v, form, G.a, k.r2 * G.a, 1.0f, G.lw, hair, u);
+        if (w > 0.01f) structure(dl, k, v, form, w * G.a, w * k.r2 * G.a, 1.0f, G.lw, hair, u);
         float rim[2 * (kMaxV + 1)];
         for (int j = 0; j < con.n; ++j) v.p(con.xy[2 * j], con.xy[2 * j + 1], &rim[2 * j], &rim[2 * j + 1]);
         rim[2 * con.n] = rim[0];
