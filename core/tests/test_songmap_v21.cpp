@@ -236,3 +236,25 @@ GW_TEST(activation_stall_is_not_a_seek) {
     GW_CHECK_MSG(seek.a.out().surge < 0.5f, "surge %f did not snap after a seek", seek.a.out().surge);
     GW_CHECK(seek.flashes == flashes);
 }
+
+// ---- T3 (B.3): jump-gated smoothing keeps the drop's first bar ------------------------------------------------------
+
+// A quiet break and then a hard drop: the smoothed intensity of the first drop bar stays at its raw value (the fixed
+// [0.25 0.5 0.25] filter pulled it toward the break) and the first POSSESSED region starts exactly on that bar.
+GW_TEST(songmap_drop_bar0_not_diluted) {
+    Noise nz;
+    Sig x;
+    add_bars(x, nz, 120.0, 12, 0.3, false);
+    add_bars(x, nz, 120.0, 16, 0.9, true);
+    SongMapBuilder b;
+    GW_CHECK(analyze(b, x));
+    const SongMap& m = b.result();
+    const sm::BarStore& B = b.work()->bars;
+    GW_CHECK(m.n_regions >= 1);
+    int drop = 1;   // the largest upward step of the raw intensity
+    for (int i = 1; i < m.n_bars; ++i)
+        if (B.I[i] - B.I[i - 1] > B.I[drop] - B.I[drop - 1]) drop = i;
+    GW_CHECK_MSG(B.I[drop] - B.I[drop - 1] > 1.0f, "step %.2f at bar %d", B.I[drop] - B.I[drop - 1], drop);
+    GW_CHECK_MSG(std::fabs(B.Is[drop] - B.I[drop]) < 0.15f, "I %.3f Is %.3f at the drop bar %d", B.I[drop], B.Is[drop], drop);
+    if (m.n_regions >= 1) GW_CHECK_MSG(m.regions[0].bar0 == drop, "region starts at bar %d, the drop is bar %d", m.regions[0].bar0, drop);
+}

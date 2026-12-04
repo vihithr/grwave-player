@@ -211,6 +211,9 @@ struct SongMapParams {
     bool peak_on = true;
     float peak_sd = 1.0f, peak_sd_floor = 0.15f, peak_db = 1.5f;
 
+    // Jump-gated smoothing of the bar intensity: neighbour weight smooth_nb * exp(-d^2 / (2 smooth_sigma^2))
+    float smooth_nb = 0.25f, smooth_sigma = 0.45f;
+
     // Decision margin on the climax / soft / build rules
     float margin = 0.04f;
 

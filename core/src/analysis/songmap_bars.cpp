@@ -179,8 +179,21 @@ void intensity_step(SongMapWork& w) {
         for (int k = 0; k < 7; ++k) v += wt[k] * b.z[k][i];
         b.I[i] = b.silent[i] ? -3.0f : static_cast<float>(v);
     }
-    for (int i = 0; i < n; ++i) b.Is[i] = b.I[i];
-    for (int i = 1; i + 1 < n; ++i) b.Is[i] = 0.25f * b.I[i - 1] + 0.5f * b.I[i] + 0.25f * b.I[i + 1];
+    // Jump-gated bilateral smoothing: a neighbour weighs smooth_nb * exp(-d^2 / (2 smooth_sigma^2)) where d is its
+    // intensity step, so inside a section it is the old [0.25 0.5 0.25] and across a drop (d >= 1) it fades out and the
+    // drop's first bar is not diluted by the break before it.
+    const double inv2s2 = 1.0 / (2.0 * p.smooth_sigma * p.smooth_sigma);
+    for (int i = 0; i < n; ++i) {
+        double wsum = 0.5, sum = 0.5 * b.I[i];
+        for (int j = i - 1; j <= i + 1; j += 2) {
+            if (j < 0 || j >= n) continue;
+            const double d = static_cast<double>(b.I[i]) - b.I[j];
+            const double wj = p.smooth_nb * std::exp(-d * d * inv2s2);
+            sum += wj * b.I[j];
+            wsum += wj;
+        }
+        b.Is[i] = static_cast<float>(sum / wsum);
+    }
 }
 
 }  // namespace sm
