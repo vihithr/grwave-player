@@ -278,7 +278,8 @@ void check_invariants(const SongMap& m) {
         GW_CHECK(in == (m.bar_state[i] == 3 && !m.silent_bar[i]));
         GW_CHECK(m.bar_state[i] <= 3);
     }
-    GW_CHECK(m.share >= 0.0f && m.share <= 0.35f + 1e-3f);
+    // the ceiling drops whole weak regions; the strongest one stays whole, whatever its length
+    GW_CHECK(m.share >= 0.0f && (m.share <= SongMapParams{}.ceiling + 1e-3f || m.n_regions == 1));
 }
 
 bool same_map(const SongMap& a, const SongMap& b) {
@@ -340,7 +341,7 @@ GW_TEST(songmap_sections_two_climaxes_and_crescendo) {
     check_invariants(m);
     GW_CHECK_MSG(count_label(m, kSecClimax) == 2, "%d climaxes", count_label(m, kSecClimax));
     GW_CHECK_MSG(m.n_regions == 2, "%d regions", m.n_regions);
-    GW_CHECK(m.share <= 0.35f);
+    GW_CHECK(m.share <= SongMapParams{}.ceiling);
 
     // Crescendo route: the loudest section at the end, no step in front of it. Locked or not, the climax sits in the
     // last 30 s of the 150 s track.
@@ -407,8 +408,21 @@ GW_TEST(songmap_sections_ceiling_determinism_and_chunk_invariance) {
     SongMapBuilder capped;
     GW_CHECK(analyze(capped, x));
     check_invariants(capped.result());
+    SongMapBuilder cut;
+    SongMapParams narrow;
+    narrow.ceiling = 0.35f;   // the mechanism: whole weak regions are dropped, none is shortened
+    cut.set_params(narrow);
+    GW_CHECK(analyze(cut, x));
     GW_CHECK_MSG(free_run.result().share > 0.35f, "unconstrained share %.3f", free_run.result().share);
-    GW_CHECK_MSG(capped.result().share <= 0.35f && capped.result().n_regions >= 1, "capped share %.3f", capped.result().share);
+    GW_CHECK_MSG(cut.result().share <= 0.35f && cut.result().n_regions >= 1, "capped share %.3f", cut.result().share);
+    // a kept region is as long as in the unconstrained map (no possession is cut short)
+    for (int i = 0; i < cut.result().n_regions; ++i) {
+        const SongMapRegion& cr = cut.result().regions[i];
+        bool same = false;
+        for (int j = 0; j < free_run.result().n_regions; ++j)
+            same = same || (free_run.result().regions[j].bar0 == cr.bar0 && free_run.result().regions[j].bar1 == cr.bar1);
+        GW_CHECK_MSG(same, "region %d..%d was shortened", cr.bar0, cr.bar1);
+    }
 
     // Determinism and chunk-size invariance of the final map.
     SongMapBuilder again;

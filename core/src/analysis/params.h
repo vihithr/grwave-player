@@ -95,7 +95,7 @@ struct ActivationParams {
     // Without a profile (live input, flat dynamics) the short burst above is unchanged.
     float possess_leave_margin = 0.25f;
     float possess_grace_s = 1.5f;
-    float possess_max_hold_s = 20.0f;
+    float possess_max_hold_s = 1.0e6f;   // no limit: a hold lasts the whole climax (owner, 2026-12-04)
     float possess_hold_pct = 0.80f;   // a hold lasts while the (smoothed) level is above this percentile of the track (entry still needs the top one)
     // Share budget: no new POSSESSED entry once possessed time / played time exceeds possess_share_max (after
     // possess_share_after_s of signal); a hold is also released when it would push the possessed time past
@@ -199,7 +199,7 @@ struct SongMapParams {
     int manifest_lead_bars = 2;                  // POSSESSED is always entered from MANIFEST: at least this many bars
     float manifest_lead_s = 4.0f;                // ... and at least this long (one state dwell), at most 4 bars
     int manifest_tail_bars = 1;                  // and left through MANIFEST for this many bars
-    float ceiling = 0.35f;
+    float ceiling = 0.60f;                       // safety only: drops whole weak regions, never shortens one
 
     // Accelerando (local tempo trend)
     float rt_win_s = 10.0f, rt_hop_s = 2.0f, rt_sep_s = 12.0f;

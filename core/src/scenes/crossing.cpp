@@ -5,8 +5,7 @@
 // Ported from the prior DIVE layout: exponential gate spacing (one octave of depth per gate), the nearest
 // gate reading live PCM while older gates replay their own quantised snapshot (one per gate birth), the PCM
 // trace running inside the rim at 0.9 radius with a signed-square excursion that grows with distance, the
-// rim stepping to a hot 2 px on the hit, corridor struts between consecutive gates, outer wireframe solids,
-// a fixed aiming ring, the vanishing point moved at most 6 units by pan, a steady travel clock.
+// rim stepping to a hot 2 px on the hit, corridor struts between consecutive gates, a fixed aiming ring, the vanishing point moved at most 6 units by pan, a steady travel clock.
 // Upgraded for GRʷAVE: gates are the archetype's threshold (alchemy circle / flower arch / seal frame /
 // torii) instead of octagons once awake, older gates replay their snapshot only (no live share: data never
 // lies), the band-driven vertex marks replace the autonomous beacons, and the gate you pass through is drawn
@@ -22,8 +21,8 @@
 //                           62 .. 100 % of the largest size; the one you pass through keeps growing (up to
 //                           ~5.6x, its full figure and its last waveform drawn over the corridor) and fades
 //                           as you pass under it
-//   outer solids            seven wireframe solids outside the walls approach and sweep past (parallax);
-//                           a hot band (> 0.72) lights its solid
+//   light bands             twelve streaks of light run along the outside of the walls toward you (parallax);
+//                           a band's brightness follows its spectrum band
 //   band[b]                 eight vertex marks on the two nearest gates: cross arm = band value, hot > 0.72
 //   pan                     vanishing point +-6 units
 // States: DORMANT octagon gates in data slots, slowly turning; AWAKE the archetype threshold in accents
@@ -416,55 +415,35 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     k.color(dl, kSlotInkDim, 0.55f);
     dl.arc(T.cx(), T.cy(), 42.0f * u, 0.0f, kTau, hair);
 
-    // ---- outer void: a few wireframe solids outside the walls, approaching on the same exponential law at a
-    // slightly faster pace (parallax) and sweeping past the window edges: the sense of moving forward
+    // ---- light bands: streaks of light running along the outside of the walls toward you, on the same
+    // exponential law at a slightly faster pace (parallax), each tapering from a faint tail to a bright head
+    // and sweeping out past the window edges. A band's brightness follows its spectrum band.
     {
-        constexpr int kSolids = 7;
-        for (int i = 0; i < kSolids; ++i) {
-            const float uo = static_cast<float>(std::fmod(m.travel.t * 0.16 + static_cast<double>(i) / kSolids, 1.0));
-            const float theta = static_cast<float>(i) * 2.39996f + 0.4f * rot;
-            const float dist = 1.6f + 0.5f * static_cast<float>(i % 3);
-            const float size = smax * 0.035f * std::pow(40.0f, uo);
-            const float ox = vx + dist * size * std::cos(theta), oy = vy + dist * size * std::sin(theta);
-            const float bv = f.bands ? unit(f.bands[(i * 6 + 2) % kBandCount]) : 0.0f;
-            const float s = minf(0.3f * smax, size * (0.26f + 0.12f * bv));   // half-size
-            const float depth = 1.0f - uo;
-            const float oa = clamp01(4.0f * uo) * (0.25f + 0.45f * depth);
-            if (s < 2.0f * hair || oa < 0.02f) continue;
-            k.color(dl, bv > 0.72f ? (acc ? k.acc(kAccentHot) : kSlotWarn) : (acc ? k.acc(kAccentInk) : kSlotInkDim), oa);
-            auto P = [&](float dx, float dy, float sh, float* x, float* y) {
-                *x = vx + (ox - vx + dx) * sh;
-                *y = vy + (oy - vy + dy) * sh;
-            };
-            // front face, a back face shrunk toward the vanishing point, and the legs between them
-            const int kind = i % 3;
-            float fx[4], fy[4];
-            int n = 4;
-            if (kind == 0) {   // cube
-                const float q[8] = {-s, -s, s, -s, s, s, -s, s};
-                for (int j = 0; j < 4; ++j) fx[j] = q[2 * j], fy[j] = q[2 * j + 1];
-            } else if (kind == 1) {   // monolith
-                const float w = 0.38f * s, h = 1.5f * s;
-                const float q[8] = {-w, -h, w, -h, w, h, -w, h};
-                for (int j = 0; j < 4; ++j) fx[j] = q[2 * j], fy[j] = q[2 * j + 1];
-            } else {   // prism
-                const float q[6] = {0.0f, -s, s, 0.8f * s, -s, 0.8f * s};
-                for (int j = 0; j < 3; ++j) fx[j] = q[2 * j], fy[j] = q[2 * j + 1];
-                n = 3;
-            }
-            for (int j = 0; j < n; ++j) {
-                const int jn = (j + 1) % n;
-                float ax, ay, bx, by;
-                for (float sh : {1.0f, 0.78f}) {
-                    P(fx[j], fy[j], sh, &ax, &ay);
-                    P(fx[jn], fy[jn], sh, &bx, &by);
-                    clipped_line(dl, T, ax, ay, bx, by, hair);
-                }
-                P(fx[j], fy[j], 1.0f, &ax, &ay);
-                P(fx[j], fy[j], 0.78f, &bx, &by);
-                clipped_line(dl, T, ax, ay, bx, by, hair);
+        constexpr int kBands = 12;
+        const float reach = 0.5f * (con.ex + con.ey);
+        const float wmax = maxf(hair, kit::snap(3.4f * u, hair));
+        dl.set_glow(0.45f + 0.35f * k.r2 + 0.2f * k.surge);
+        for (int i = 0; i < kBands; ++i) {
+            const unsigned h = static_cast<unsigned>(i) * 2654435761u;
+            const float uo = static_cast<float>(std::fmod(m.travel.t * 0.16 + static_cast<double>(hash01(h + 5u)), 1.0));
+            const float theta = kTau * (static_cast<float>(i) + 0.6f * hash01(h + 3u)) / kBands + 0.4f * rot;
+            const float rr = reach * (1.12f + 0.4f * hash01(h + 7u));
+            const float bv = f.bands ? unit(f.bands[(i * 7 + 3) % kBandCount]) : 0.0f;
+            const float oa = clamp01(5.0f * uo) * clamp01(4.0f * (1.0f - uo)) * (0.5f + 0.5f * bv);
+            if (oa < 0.02f) continue;
+            const float cs = std::cos(theta), sn = std::sin(theta);
+            const int slot = acc ? k.acc(i % 2 ? kAccentGlow : kAccent2) : (i % 2 ? kSlotPrimary : kSlotSecondary);
+            static const float kSeg[4] = {0.0f, 0.07f, 0.14f, 0.22f};   // head .. tail, in flight fraction
+            static const float kFade[3] = {1.0f, 0.5f, 0.2f};
+            for (int s = 0; s < 3; ++s) {
+                const float r0 = smax * 0.035f * std::pow(40.0f, uo - kSeg[s]) * rr;
+                const float r1 = smax * 0.035f * std::pow(40.0f, uo - kSeg[s + 1]) * rr;
+                const float lw = maxf(hair, kit::snap(wmax * std::pow(uo, 1.3f) * (1.0f - 0.25f * s), hair));
+                k.color(dl, slot, oa * kFade[s]);
+                clipped_line(dl, T, vx + cs * r1, vy + sn * r1, vx + cs * r0, vy + sn * r0, lw);
             }
         }
+        dl.set_glow(0.0f);
     }
 
     // ---- corridor rails: eight rails between consecutive gates, from the nearest gate out to the window

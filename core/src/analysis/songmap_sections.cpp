@@ -574,36 +574,15 @@ void plan_states(SongMapWork& w, Secs& s, const LabelOut& lo, SongMap& map) {
         return t;
     };
     if (total() > cap) {
-        // trim the weakest first: cut each to its minimum hold, then drop
-        int order[kWorkSecs];
-        for (int r = 0; r < nr; ++r) order[r] = r;
-        std::stable_sort(order, order + nr, [&](int x, int y) { return rs[x] < rs[y]; });
-        for (int oi = 0; oi < nr; ++oi) {
-            if (total() <= cap) break;
-            const int r = order[oi];
-            const int need = need_bars(ra[r]);
-            double excess = total() - cap;
-            int keep = rb[r];
-            while (keep > ra[r] + need && excess > 0) {
-                --keep;
-                excess -= bar_s(keep);
-            }
-            rb[r] = keep;
-        }
+        // over the ceiling, the weakest whole regions are dropped. A region is never shortened: once POSSESSED
+        // starts it holds for the whole climax (owner decision 2026-12-04: no limit on one possession's length),
+        // and the strongest region always stays, whatever its length.
         while (total() > cap && nr > 1) {
             int weakest = 0;
             for (int r = 1; r < nr; ++r)
                 if (rs[r] < rs[weakest]) weakest = r;
             for (int r = weakest; r + 1 < nr; ++r) { ra[r] = ra[r + 1]; rb[r] = rb[r + 1]; rs[r] = rs[r + 1]; }
             --nr;
-        }
-        // the last region is trimmed to the cap, never deleted (at least 2 bars and 3 s stay)
-        if (nr == 1) {
-            double len = total();
-            while (len > cap && rb[0] - ra[0] > 2 && len - bar_s(rb[0] - 1) >= 3.0) {
-                --rb[0];
-                len -= bar_s(rb[0]);
-            }
         }
     }
     // a CLIMAX section with no region left is a LIFT, so sections, regions and the climax counter agree

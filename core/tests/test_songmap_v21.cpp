@@ -91,7 +91,7 @@ GW_TEST(songmap_short_track_climax_preserved) {
     GW_CHECK(analyze(b, x));
     const SongMap& m = b.result();
     GW_CHECK_MSG(m.n_regions == 1, "%d regions", m.n_regions);
-    GW_CHECK_MSG(m.share > 0.0f && m.share <= 0.35f + 1e-3f, "share %.3f", m.share);
+    GW_CHECK_MSG(m.share > 0.0f, "share %.3f", m.share);   // the lone region stays whole (no length limit)
     if (m.n_regions == 1) {
         GW_CHECK(m.regions[0].bar1 > m.regions[0].bar0 + 1);
         GW_CHECK(m.climax_count == 1);
@@ -116,6 +116,9 @@ GW_TEST(songmap_regions_sections_sync) {
     GW_CHECK_MSG(free_run.result().share > 0.35f, "unconstrained share %.3f", free_run.result().share);
 
     SongMapBuilder b;
+    SongMapParams narrow;
+    narrow.ceiling = 0.35f;   // force the ceiling to act
+    b.set_params(narrow);
     GW_CHECK(analyze(b, x));
     const SongMap& m = b.result();
     GW_CHECK_MSG(m.share <= 0.35f + 1e-3f && m.n_regions >= 1, "share %.3f, %d regions", m.share, m.n_regions);

@@ -485,9 +485,10 @@ void Activation::update_machine(float dt, bool playing, bool reduced_motion, con
             burst_t_ = p.burst_rise_s < burst_t_ ? p.burst_rise_s : burst_t_;
             hold_t_ += dt;
             below_t_ = a_ < p.climax_level - p.possess_leave_margin ? below_t_ + dt : 0.0f;
-            const bool share_cut = cur_dur_ > 0.0f && poss_t_ + p.burst_fall_s >= p.possess_share_cap * cur_dur_;
+            // A hold has no time limit and is not cut by the share budget (owner decision 2026-12-04); the budget only
+            // gates a new entry.
             if (!playing || reduced_motion || prof_hold_t_ <= 0.0f || below_t_ > p.possess_grace_s ||
-                hold_t_ >= p.possess_max_hold_s || share_cut) {
+                hold_t_ >= p.possess_max_hold_s) {
                 holding_ = false;
                 burst_t_ = t_hold_end;   // straight to the fall
             }
