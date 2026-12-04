@@ -109,6 +109,35 @@ struct Layout {
     bool side;   // the PUNCH / PHASE column fits
 };
 
+// POSSESSED costume on the bench instruments: draw() once in the neutral slot, fading out with s, and
+// once in the archetype accent, fading in with s (slots are indices, so the blend is two passes).
+template <class F>
+void dual(DrawList& dl, const forms::Look& k, int base, float a, int acc, float acc_a, float s, F draw) {
+    if (s < 0.99f) { k.color(dl, base, a * (1.0f - s)); draw(); }
+    if (s > 0.01f) { k.color(dl, acc, acc_a * s); draw(); }
+}
+
+// Panel frame: a neutral hairline at rest; in POSSESSED it becomes an accent double frame with the
+// archetype corner glyphs, so every instrument visibly wears the costume with the emblem.
+void panel_frame(const Ctx& x, const forms::Look& k, Rect R, float base_a, float s) {
+    DrawList& dl = x.dl;
+    const float hair = x.hair;
+    dual(dl, k, kSlotInkDim, base_a, k.acc(kAccent), 0.95f, s, [&] {
+        dl.rect_stroke(x.snap(R.x), x.snap(R.y), x.snap(R.w), x.snap(R.h), hair);
+    });
+    if (s > 0.01f) {
+        const float o = x.snap(3.0f * x.u);
+        k.color(dl, k.acc(kAccentHot), 0.55f * s);
+        dl.rect_stroke(x.snap(R.x + o), x.snap(R.y + o), x.snap(R.w - 2.0f * o), x.snap(R.h - 2.0f * o), hair);
+        forms::Look kc = k;
+        kc.alpha = k.alpha * s;
+        // corner glyphs sit on the frame, pushed outward, so they never cover a label inside the panel
+        const float co = 4.0f * x.u;
+        const Rect cr{R.x - co, R.y - co, R.w + 2.0f * co, R.h + 2.0f * co};
+        for (int cn : {shapes::kTL, shapes::kTR, shapes::kBR, shapes::kBL}) forms::corner(dl, kc, cr, cn, 8.0f * x.u);
+    }
+}
+
 Layout layout(const Rect b, float u, float px) {
     Layout L{};
     const float pad = 10.0f * u;
@@ -161,15 +190,17 @@ void xy_square(const Ctx& x, const forms::Look& k, Rect sq, const ScopeTraces* t
     const float u = x.u, hair = x.hair;
     const float cx = x.snap(sq.cx()), cy = x.snap(sq.cy());
     const float half = 0.5f * sq.w;
-    // screen + graticule (19-unit grid of the prior square, scaled to the square)
+    const float s = smooth01(k.surge);
+    // screen + graticule (19-unit grid of the prior square, scaled to the square); POSSESSED tints it
     k.color(dl, kSlotScreen, 1.0f);
     dl.rect(sq.x, sq.y, sq.w, sq.h);
-    k.color(dl, kSlotGrid, 1.0f);
-    for (int i = 1; i < 8; ++i) {
-        const float t = static_cast<float>(i) / 8.0f;
-        dl.line(x.snap(sq.x + sq.w * t), sq.y, x.snap(sq.x + sq.w * t), sq.bottom(), hair);
-        dl.line(sq.x, x.snap(sq.y + sq.h * t), sq.right(), x.snap(sq.y + sq.h * t), hair);
-    }
+    dual(dl, k, kSlotGrid, 1.0f, k.acc(kAccent), 0.35f, s, [&] {
+        for (int i = 1; i < 8; ++i) {
+            const float t = static_cast<float>(i) / 8.0f;
+            dl.line(x.snap(sq.x + sq.w * t), sq.y, x.snap(sq.x + sq.w * t), sq.bottom(), hair);
+            dl.line(sq.x, x.snap(sq.y + sq.h * t), sq.right(), x.snap(sq.y + sq.h * t), hair);
+        }
+    });
     k.color(dl, kSlotInkDim, 0.55f);
     dl.line(cx, sq.y, cx, sq.bottom(), hair);
     dl.line(sq.x, cy, sq.right(), cy, hair);
@@ -206,8 +237,7 @@ void xy_square(const Ctx& x, const forms::Look& k, Rect sq, const ScopeTraces* t
         x.unclip();
     }
     // frame + corner brackets that jump outward on the low hit
-    k.color(dl, kSlotInkDim, 0.7f);
-    dl.rect_stroke(sq.x, sq.y, sq.w, sq.h, hair);
+    panel_frame(x, k, sq, 0.7f, s);
     // the brackets jump out on a kick, at most 9 units: the square sits 10 units inside the window
     const float off = x.snap((2.0f + 7.0f * minf(1.0f, kick)) * u);
     const Rect br{sq.x - off, sq.y - off, sq.w + 2.0f * off, sq.h + 2.0f * off};
@@ -222,10 +252,10 @@ void xy_square(const Ctx& x, const forms::Look& k, Rect sq, const ScopeTraces* t
 void punch_gauge(const Ctx& x, const forms::Look& k, Rect R, float crest, float pk) {
     DrawList& dl = x.dl;
     const float u = x.u, hair = x.hair, px = x.px;
+    const float s = smooth01(k.surge);
     k.color(dl, kSlotScreen, 1.0f);
     dl.rect(R.x, R.y, R.w, R.h);
-    k.color(dl, kSlotInkDim, 0.5f);
-    dl.rect_stroke(x.snap(R.x), x.snap(R.y), x.snap(R.w), x.snap(R.h), hair);
+    panel_frame(x, k, R, 0.5f, s);
     const float ry = R.bottom() - 7.0f * px - 4.0f * u;
     const float cx = x.snap(R.cx()), cy = x.snap(ry - 5.0f * u);
     const float r = maxf(10.0f * u, minf((0.5f * R.w - 8.0f * u) / 0.866f, cy - R.y - 10.0f * u));
@@ -235,10 +265,11 @@ void punch_gauge(const Ctx& x, const forms::Look& k, Rect R, float crest, float 
         const float c = std::cos(a), s = std::sin(a);
         dl.line(cx + c * r0, cy + s * r0, cx + c * r1, cy + s * r1, lw);
     };
-    // scale: arc, ticks every 0.05 (long every 0.25), squash zone
-    k.color(dl, kSlotInkDim, 0.75f);
-    dl.arc(cx, cy, r, a0, a0 + sweep, hair);
-    for (int i = 0; i <= 20; ++i) radial(ang(static_cast<float>(i) / 20.0f), r, r + (i % 5 == 0 ? 6.0f : 3.0f) * u, hair);
+    // scale: arc, ticks every 0.05 (long every 0.25), squash zone; POSSESSED inks it in the accent
+    dual(dl, k, kSlotInkDim, 0.75f, k.acc(kAccent), 0.95f, s, [&] {
+        dl.arc(cx, cy, r, a0, a0 + sweep, s > 0.5f ? maxf(hair, x.snap(1.5f * u)) : hair);
+        for (int i = 0; i <= 20; ++i) radial(ang(static_cast<float>(i) / 20.0f), r, r + (i % 5 == 0 ? 6.0f : 3.0f) * u, hair);
+    });
     k.color(dl, k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotWarn, 0.55f);
     dl.arc(cx, cy, r - 2.5f * u, a0, ang(0.15f), maxf(hair, x.snap(3.0f * u)));
     // end labels at the pivot's height: the needle never sweeps below 30 degrees above horizontal
@@ -273,10 +304,10 @@ void punch_gauge(const Ctx& x, const forms::Look& k, Rect R, float crest, float 
 void phase_meter(const Ctx& x, const forms::Look& k, Rect R, const Mem& m, float corr) {
     DrawList& dl = x.dl;
     const float u = x.u, hair = x.hair, px = x.px;
+    const float s = smooth01(k.surge);
     k.color(dl, kSlotScreen, 1.0f);
     dl.rect(R.x, R.y, R.w, R.h);
-    k.color(dl, kSlotInkDim, 0.5f);
-    dl.rect_stroke(x.snap(R.x), x.snap(R.y), x.snap(R.w), x.snap(R.h), hair);
+    panel_frame(x, k, R, 0.5f, s);
     const float xl = R.x + 6.0f * u, xr = R.right() - 6.0f * u;
     auto X = [&](float c) { return xl + 0.5f * (clampf(c, -1.0f, 1.0f) + 1.0f) * (xr - xl); };
     const float ty = R.y + 3.0f * u;
@@ -284,12 +315,13 @@ void phase_meter(const Ctx& x, const forms::Look& k, Rect R, const Mem& m, float
     x.text(X(0.0f), ty, kSlotHudDim, 1.0f, "0", kAlignCenter);
     x.text(xr, ty, kSlotHudDim, 1.0f, "+1", kAlignRight);
     const float sy = x.snap(ty + 7.0f * px + 3.0f * u);
-    k.color(dl, kSlotInkDim, 0.75f);
-    dl.line(xl, sy, xr, sy, hair);
-    for (int i = 0; i <= 8; ++i) {
-        const float gx = x.snap(X(-1.0f + 0.25f * static_cast<float>(i)));
-        dl.line(gx, sy, gx, sy + (i % 4 == 0 ? 6.0f : 3.0f) * u, hair);
-    }
+    dual(dl, k, kSlotInkDim, 0.75f, k.acc(kAccent), 0.95f, s, [&] {
+        dl.line(xl, sy, xr, sy, hair);
+        for (int i = 0; i <= 8; ++i) {
+            const float gx = x.snap(X(-1.0f + 0.25f * static_cast<float>(i)));
+            dl.line(gx, sy, gx, sy + (i % 4 == 0 ? 6.0f : 3.0f) * u, hair);
+        }
+    });
     const Rect H{xl, sy + 12.0f * u, xr - xl, R.bottom() - 7.0f * px - 7.0f * u - (sy + 12.0f * u)};
     if (H.h > 8.0f * u) {
         // out-of-phase half, centre and quarter rules, one tick per second down the left edge
@@ -315,8 +347,8 @@ void phase_meter(const Ctx& x, const forms::Look& k, Rect R, const Mem& m, float
                 ++n;
             }
             const float yl = xy[2 * n - 1];
-            const int slot = k.r2 > 0.5f ? k.acc(kAccent) : kSlotPrimary;
-            k.color(dl, slot, 0.16f + 0.08f * k.r2);
+            const int slot = k.r2 > 0.5f ? (s > 0.5f ? k.acc(kAccentHot) : k.acc(kAccent)) : kSlotPrimary;
+            k.color(dl, slot, 0.16f + 0.08f * k.r2 + 0.16f * s);
             xy[2 * n] = X(1.0f), xy[2 * n + 1] = yl;
             xy[2 * n + 2] = X(1.0f), xy[2 * n + 3] = H.y;
             dl.polygon(n + 2, xy);
@@ -377,16 +409,20 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     if (L.scope.w > 40.0f * u) {
         const Rect fr = L.scope;
         const Rect pl{fr.x + 6.0f * u, fr.y + 4.0f * u, fr.w - 12.0f * u, fr.h - 8.0f * u};
-        k.color(dl, kSlotInkDim, 0.5f * enter);
-        dl.rect_stroke(x.snap(fr.x), x.snap(fr.y), x.snap(fr.w), x.snap(fr.h), hair);
+        const float sv = smooth01(k.surge);
+        if (sv > 0.01f) panel_frame(x, k, fr, 0.5f * enter, sv);
+        else {
+            k.color(dl, kSlotInkDim, 0.5f * enter);
+            dl.rect_stroke(x.snap(fr.x), x.snap(fr.y), x.snap(fr.w), x.snap(fr.h), hair);
+        }
         if (k.r1 > 0.01f) {
             x.clip(pl);
             forms::field(dl, k, pl, f.energy);
             // field layer: the archetype emblem behind the two scope traces, from AWAKE outline to the
             // POSSESSED spectrum-lit dot matrix, eyes flaring on the low hit. It fits the plot's short side
-            // (phone portrait included). In POSSESSED it reads clearly (up to 0.42, owner decision
+            // (phone portrait included). In POSSESSED it stands out strongly (up to 0.8, owner decision
             // 2026-12-04); the traces stay on top at full contrast.
-            const float ea = 0.13f * k.r1 + 0.04f * k.r2 + 0.25f * k.surge;
+            const float ea = 0.13f * k.r1 + 0.04f * k.r2 + 0.63f * k.surge;
             const float es = minf(pl.w, pl.h) * 1.05f;
             forms::Look fl = k;
             fl.alpha = k.alpha * ea * enter;
