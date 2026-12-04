@@ -53,6 +53,14 @@ if (process.env.ONLY === 'possessed') {
   writeFileSync(path.join(OUT, 'log-possessed.json'), JSON.stringify(log, null, 2));
   process.exit(0);
 }
+if (process.env.ONLY === 'telemobile') {
+  // TELEMETRY emblem size on a phone in portrait (MANIFEST run-up of Possession Protocol).
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await ev('window.__grwave.player.playIndex(1)');
+  for (let i = 0; i < 100 && (await ev('window.__grwave.engine.position')) < 0.5; i++) await sleep(200);
+  await setup(3, 0); await ev('window.__grwave.player.seekTo(100)'); await at(115); await shot('25-S01-telemetry-C03-mobile.png');
+  process.exit(0);
+}
 if (process.env.ONLY === 'telemetry') {
   // TELEMETRY emblem behind the scope + glowing eyes: play Possession Protocol through to the climax (2:05-2:32).
   await ev('window.__grwave.player.playIndex(1)');

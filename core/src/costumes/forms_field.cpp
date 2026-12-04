@@ -166,32 +166,44 @@ void emblem(DrawList& dl, const Look& k, Rect box, const float* bands, int count
 
     if (poss > 0.02f && k.a->emblem.matrix) {   // POSSESSED: dot matrix lit by the spectrum
         dl.set_glow(0.75f);
-        const Rect mbox{xf.x, xf.y, side, side};
+        // a little inside the stroke box, so the lit dots never poke past the traced outline
+        const float ms = side * 0.9f;
+        const Rect mbox{xf.x + 0.5f * (side - ms), xf.y + 0.5f * (side - ms), ms, ms};
         glyph::matrix(dl, k.a->emblem, mbox, bands, count, 0.5f + 0.7f * poss, 0.8f, k.acc(kAccentHot),
                       0.95f * poss * k.alpha, k.acc(kAccentField), 0.9f * poss * k.alpha);
         dl.set_glow(0.0f);
     }
 
-    // POSSESSED: the eyes light up. Small hard-edged almonds (6 points) at the archetype's eye spots: a
-    // wide dim halo, then a bright glowing core. Alpha is absolute (the caller's eye level).
+    // POSSESSED: the eyes flare. Per eye a hard bright core, then a lens-flare cross (a long horizontal
+    // streak and a short vertical one, each tapered in three steps). The two eyes flicker out of step on
+    // an irregular beat of two incommensurate sines, so the light looks alien rather than a lamp.
+    // Alpha is absolute (the caller's eye level); the flicker freezes with the scene clock on pause.
     const float* e = k.a->eye;
     if (eye > 0.005f && e[2] > 0.0f) {
+        const float gu = side / static_cast<float>(kGlyphGrid);   // px per glyph unit
+        const float lwf = maxf(k.hair, side * 0.008f);
         for (int side_i = 0; side_i < 2; ++side_i) {
-            for (int layer = 0; layer < 2; ++layer) {
-                const float sc = layer == 0 ? 1.7f : 1.0f;
-                const float w = e[2] * sc, h = e[3] * sc, t = e[4];
-                const float gx[6] = {-w, -0.45f * w, 0.45f * w, w, 0.45f * w, -0.45f * w};
-                const float gy[6] = {-t, -0.45f * t - h, 0.45f * t - h, t, 0.45f * t + h, -0.45f * t + h};
-                float xy[12];
-                for (int i = 0; i < 6; ++i) {
-                    float px = e[0] + gx[i];
-                    if (side_i) px = 32.0f - px;
-                    xf.apply(px, e[1] + gy[i], &xy[2 * i], &xy[2 * i + 1]);
-                }
-                dl.set_glow(layer == 0 ? 0.0f : 1.0f);
-                dl.set_color(k.acc(layer == 0 ? kAccentGlow : kAccentHot), (layer == 0 ? 0.35f : 1.0f) * clamp01(eye));
-                dl.polygon(6, xy);
+            const float ph = static_cast<float>(side_i) * 1.7f;
+            const float fl = k.reduced ? 1.0f
+                : 0.55f + 0.45f * std::fabs(std::sin(k.time * 23.0f + ph) * std::sin(k.time * 7.3f + 2.0f * ph));
+            const float a = clamp01(eye) * fl;
+            float ex = 0.0f, ey = 0.0f;
+            xf.apply(side_i ? 32.0f - e[0] : e[0], e[1], &ex, &ey);
+            const float L = gu * (5.0f + 9.0f * a);   // horizontal streak half-length
+            const float V = 0.4f * L;
+            dl.set_glow(1.0f);
+            static const float kStep[3] = {0.34f, 0.67f, 1.0f};
+            static const float kFade[3] = {1.0f, 0.45f, 0.18f};
+            for (int s = 2; s >= 0; --s) {
+                dl.set_color(k.acc(kAccentGlow), kFade[s] * a);
+                dl.line(ex - L * kStep[s], ey, ex + L * kStep[s], ey, lwf);
+                dl.line(ex, ey - V * kStep[s], ex, ey + V * kStep[s], lwf);
             }
+            // core: a small diamond, white-hot accent
+            const float r = gu * (0.9f + 0.6f * a);
+            const float core[8] = {ex - r, ey, ex, ey - 0.6f * r, ex + r, ey, ex, ey + 0.6f * r};
+            dl.set_color(k.acc(kAccentHot), a);
+            dl.polygon(4, core);
         }
         dl.set_glow(0.0f);
     }

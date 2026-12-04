@@ -383,9 +383,11 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
             x.clip(pl);
             forms::field(dl, k, pl, f.energy);
             // field layer: the archetype emblem behind the two scope traces, from AWAKE outline to the
-            // POSSESSED spectrum-lit dot matrix (alpha <= 0.22), eyes glowing on the low hit
-            const float ea = 0.13f * k.r1 + 0.04f * k.r2 + 0.05f * k.surge;
-            const float es = pl.h * 1.05f;
+            // POSSESSED spectrum-lit dot matrix, eyes flaring on the low hit. It fits the plot's short side
+            // (phone portrait included). In POSSESSED it reads clearly (up to 0.42, owner decision
+            // 2026-12-04); the traces stay on top at full contrast.
+            const float ea = 0.13f * k.r1 + 0.04f * k.r2 + 0.25f * k.surge;
+            const float es = minf(pl.w, pl.h) * 1.05f;
             forms::Look fl = k;
             fl.alpha = k.alpha * ea * enter;
             const float eye = 0.6f * k.alpha * enter * smooth01(k.surge) * (0.55f + 0.45f * mu.hit);

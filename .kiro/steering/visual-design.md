@@ -179,8 +179,9 @@ Each archetype fills the same **mount points** of the chassis. Shared terms:
 Layer order, bottom to top:
 
 1. **Field** — decorative patterns; alpha capped (≤ 0.22), never behind text. One exception
-   (owner decision 2026-12-04): in `POSSESSED` the emblem's eyes glow up to 0.6, small, pulsing
-   with the low hit, never behind text.
+   (owner decision 2026-12-04): in `POSSESSED` the emblem's eyes flare up to 0.6 (a small core and a
+   lens-flare cross, flickering), and the S-01 emblem behind the scope rises to 0.42 so it reads clearly;
+   data stays on top at full contrast and nothing sits behind text.
 2. **Data** — spectrum, meters, scope; always full contrast in every state.
 3. **Mount-point forms** — archetype shapes on bars, caps, dials, rails, corners.
 4. **HUD** — archetype code, tradition, state, mode, title, time. Never covered or recolored
