@@ -301,10 +301,12 @@ GW_TEST(scene_polish_crossing_nearest_gate_fills_the_window) {
                         hi = std::fmax(hi, gate);
                         tr_lo = std::fmin(tr_lo, trace);
                     }
-                    GW_CHECK_MSG(lo >= 0.50f * B.h && hi <= B.h,
+                    // the costumed gates spin (owner request 2026-12-05), so they are fitted by their radius and
+                    // the nearest one spans less of the window than an upright gate did
+                    GW_CHECK_MSG(lo >= 0.38f * B.h && hi <= B.h,
                                  "%gx%g C-0%d state %d lock %d: nearest gate %.0f .. %.0f of %.0f px", sz[0], sz[1],
                                  arch + 1, st, lock ? 1 : 0, lo, hi, B.h);
-                    GW_CHECK_MSG(tr_lo >= 0.33f * B.h, "%gx%g C-0%d state %d: live trace only %.0f of %.0f px",
+                    GW_CHECK_MSG(tr_lo >= 0.25f * B.h, "%gx%g C-0%d state %d: live trace only %.0f of %.0f px",
                                  sz[0], sz[1], arch + 1, st, tr_lo, B.h);
                 }
             }

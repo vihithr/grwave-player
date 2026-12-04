@@ -77,6 +77,7 @@ struct Contour {
     int n;
     float cx0, cy0;    // centre the trace scales toward
     float ex, ey;      // half extents including structure (fit)
+    float r;           // radius including structure: the fit of a gate that turns
     float len[kMaxV + 1];
 };
 
@@ -94,6 +95,7 @@ void make_contour(int form, Contour& c) {
     c.n = 0;
     c.cx0 = c.cy0 = 0.0f;
     c.ex = c.ey = 1.0f;
+    c.r = 1.0f;
     auto put = [&](float x, float y) {
         c.xy[2 * c.n] = x;
         c.xy[2 * c.n + 1] = y;
@@ -105,6 +107,7 @@ void make_contour(int form, Contour& c) {
                 const float a = -0.5f * kPi + kTau * static_cast<float>(i) / 24.0f;
                 put(std::cos(a), std::sin(a));
             }
+            c.r = 1.1f;
             break;
         case kFieldSunburst:   // flower arch: posts and a round head
             put(-0.8f, 1.0f);
@@ -116,6 +119,7 @@ void make_contour(int form, Contour& c) {
             put(0.8f, -0.2f);
             put(0.8f, 1.0f);
             c.ex = 0.92f;
+            c.r = 1.29f;
             break;
         case kFieldLuopan:   // seal frame
             put(-1.4f, -1.0f);
@@ -123,6 +127,7 @@ void make_contour(int form, Contour& c) {
             put(1.4f, 1.0f);
             put(-1.4f, 1.0f);
             c.ex = 1.4f;
+            c.r = 1.73f;
             break;
         case kFieldTorii:   // the opening between the pillars, under the tie beam
             put(-0.78f, -0.52f);
@@ -132,6 +137,7 @@ void make_contour(int form, Contour& c) {
             c.cy0 = 0.24f;
             c.ex = 1.16f;
             c.ey = 1.07f;
+            c.r = 1.58f;
             break;
         default:
             for (int i = 0; i < 8; ++i) {
@@ -179,6 +185,7 @@ void morph_contour(int form, float w, Contour& c) {
     c.cy0 = a.cy0 * w;
     c.ex = 1.0f + (a.ex - 1.0f) * w;
     c.ey = 1.0f + (a.ey - 1.0f) * w;
+    c.r = 1.0f + (a.r - 1.0f) * w;
     finish(c);
 }
 
@@ -263,7 +270,7 @@ void structure(DrawList& dl, const forms::Look& k, const View& v, int form, floa
                 for (int i = 0; i < 4; ++i) {
                     const float a = 0.5f * kPi * static_cast<float>(i);
                     k.color(dl, k.acc(i % 2 ? kAccent3 : kAccent2), fa);
-                    const float r = 0.07f;
+                    const float r = minf(0.07f, 7.0f * u / maxf(v.s, 1.0f));   // capped: no giant blocks up close
                     rect_poly(std::cos(a) - r, std::sin(a) - r, std::cos(a) + r, std::sin(a) + r, true, lw);
                 }
             }
@@ -287,7 +294,7 @@ void structure(DrawList& dl, const forms::Look& k, const View& v, int form, floa
             }
             if (fa <= 0.01f || q < 0.3f) break;
             static const int kCol[3] = {kAccent, kAccent2, kAccent3};
-            const float ds = maxf(hair * 2.0f, 0.09f * v.s);
+            const float ds = minf(maxf(hair * 2.0f, 0.09f * v.s), 12.0f * u);
             for (int cc = 0; cc < 3; ++cc) {
                 float d[2 * 12];
                 int nd = 0;
@@ -308,8 +315,8 @@ void structure(DrawList& dl, const forms::Look& k, const View& v, int form, floa
                 k.color(dl, k.acc(kAccent), fa);
                 for (int sx = -1; sx <= 1; sx += 2)
                     for (int sy = -1; sy <= 1; sy += 2) {
-                        const float x = 1.34f * sx, y = 0.94f * sy;
-                        rect_poly(x - 0.06f, y - 0.06f, x + 0.06f, y + 0.06f, true, lw);
+                        const float x = 1.34f * sx, y = 0.94f * sy, e = minf(0.06f, 6.0f * u / maxf(v.s, 1.0f));
+                        rect_poly(x - e, y - e, x + e, y + e, true, lw);
                     }
             }
             break;
@@ -392,9 +399,13 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
     // half-height smax * kStep^(frac - i). g[1] is the nearest whole gate (smax / kStep .. smax, it carries the
     // live trace), g[2..] recede to the vanishing point, g[0] is the gate you are passing through: it keeps
     // growing, faster as it closes in, sweeps out past the window edges and fades as you pass under it.
-    const float smax = minf((0.5f * T.h - 2.0f * u) / con.ey, (0.5f * T.w - 8.0f * u) / con.ex);
+    // a costumed gate turns all the time, so it is fitted by its radius (blended in with the morph)
+    const float fy = con.ey + (con.r - con.ey) * w, fx = con.ex + (con.r - con.ex) * w;
+    const float smax = minf((0.5f * T.h - 2.0f * u) / fy, (0.5f * T.w - 8.0f * u) / fx);
     const float frac = static_cast<float>(m.travel.t - std::floor(m.travel.t));
     const float rot = static_cast<float>(std::fmod(m.travel.t * 0.24, 6.283185307179586));   // a slow, even turn
+    // the costumed tunnel spins steadily on the travel clock (it stops with the walk on pause)
+    const float spin = static_cast<float>(std::fmod(m.travel.t * 0.55, 6.283185307179586));
 
     Gate g[kGates + 1];
     for (int i = 0; i <= kGates; ++i) {
@@ -403,11 +414,10 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
         G.s = smax * std::pow(kStep, frac - static_cast<float>(i));
         G.q = minf(1.0f, G.s / smax);
         // the corridor keeps turning in every state: the octagons at scattered angles; the costumed gates as
-        // a vortex (deeper gates turned further, each one untwisting as it comes toward you and standing
-        // upright from the nearest whole gate on, so the gate you read is level and fits the window).
-        // Blended with the morph so nothing jumps.
-        const float d = static_cast<float>(i) - frac;   // depth in gates, continuous while a gate travels
-        const float vortex = 0.22f * std::pow(maxf(0.0f, d - 1.0f), 1.3f);
+        // a spinning vortex (the whole tunnel turns, and deeper gates are twisted further, so each gate also
+        // turns as it comes toward you). Blended with the morph so nothing jumps.
+        const float d = maxf(0.0f, static_cast<float>(i) - frac);   // depth in gates, continuous in flight
+        const float vortex = spin + 0.22f * std::pow(d, 1.3f);
         G.rot = (1.0f - w) * (rot + static_cast<float>(G.age % 17) * 0.38f) + w * vortex;
         // depth cue: born out of the far dark, full on the near gates
         float a = clamp01(0.15f + 0.85f * std::pow(G.q, 0.8f));
@@ -537,7 +547,7 @@ void build(DrawList& dl, const Frame& f, const SceneCtx& c) {
             const bool hot = is_near && kick > 0.08f;
             if (is_near && k.surge > 0.02f) dl.set_glow(0.55f * k.surge);
             k.color(dl, hot ? (k.r1 > 0.01f ? k.acc(kAccentHot) : kSlotInk) : slot, hot ? 1.0f : G.a);
-            dl.polyline(hot ? G.lw + kit::snap(4.0f * u * kick, hair) : G.lw, con.n + 1, rim);
+            dl.polyline(hot ? G.lw + kit::snap(5.0f * u * kick, hair) : G.lw, con.n + 1, rim);
             // the kick's echo: a copy of the rim runs down the corridor away from you and fades with the kick
             if (is_near && kick > 0.05f && !f.reduced_motion) {
                 const float e = 0.88f - 0.4f * (1.0f - kick);
